@@ -6,6 +6,8 @@ vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: vi.fn(), invoke: vi.fn(
 
 import type { Project } from "./projects";
 import {
+  FREEZE_TIMEOUT_MS,
+  freezeWatchdog,
   handleWidgetMessage,
   parseProbeReport,
   probeRows,
@@ -212,6 +214,63 @@ describe("handleWidgetMessage", () => {
     const { handlers, calls } = recorder();
     await handleWidgetMessage({ type: "alive" }, handlers);
     expect(calls).toEqual([["alive"]]);
+  });
+});
+
+describe("freezeWatchdog", () => {
+  /** A watchdog on a clock the test moves by hand, greeted at time 0. */
+  function greetedWatchdog() {
+    const clock = { now: 0 };
+    const watchdog = freezeWatchdog(() => clock.now);
+    watchdog.greeted();
+    return { clock, watchdog };
+  }
+
+  it("waits 5 seconds", () => {
+    expect(FREEZE_TIMEOUT_MS).toBe(5000);
+  });
+
+  it("does not declare a frame frozen before the timeout", () => {
+    const { clock, watchdog } = greetedWatchdog();
+    clock.now = FREEZE_TIMEOUT_MS - 1;
+    expect(watchdog.check()).toBe(false);
+  });
+
+  it("declares a frame frozen when no alive comes within the timeout of its hello", () => {
+    const { clock, watchdog } = greetedWatchdog();
+    clock.now = FREEZE_TIMEOUT_MS;
+    expect(watchdog.check()).toBe(true);
+  });
+
+  it("restarts the timeout on every alive", () => {
+    const { clock, watchdog } = greetedWatchdog();
+    clock.now = 4000;
+    watchdog.alive();
+    clock.now = 4000 + FREEZE_TIMEOUT_MS - 1;
+    expect(watchdog.check()).toBe(false);
+    clock.now = 4000 + FREEZE_TIMEOUT_MS;
+    expect(watchdog.check()).toBe(true);
+  });
+
+  it("declares a freeze once, until the frame is greeted again", () => {
+    const { clock, watchdog } = greetedWatchdog();
+    clock.now = FREEZE_TIMEOUT_MS;
+    expect(watchdog.check()).toBe(true);
+    clock.now = 60_000;
+    watchdog.alive();
+    expect(watchdog.check()).toBe(false);
+    watchdog.greeted();
+    expect(watchdog.check()).toBe(false);
+    clock.now = 60_000 + FREEZE_TIMEOUT_MS;
+    expect(watchdog.check()).toBe(true);
+  });
+
+  it("watches nothing before the first hello", () => {
+    const clock = { now: 0 };
+    const watchdog = freezeWatchdog(() => clock.now);
+    watchdog.alive();
+    clock.now = 60_000;
+    expect(watchdog.check()).toBe(false);
   });
 });
 

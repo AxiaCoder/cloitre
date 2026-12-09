@@ -74,6 +74,25 @@ pub enum AppError {
     /// The widget request is declared, but running commands and opening links do not exist yet.
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     WidgetRequestNotAvailable,
+    /// No renderer process runs the frames of the widget with this id.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    NoWidgetProcess(String),
+    /// Several renderer processes run only frames of the widget with this id.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    AmbiguousWidgetProcess(String),
+    /// A renderer process runs a frame of the widget with this id and a frame of another host.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    SharedWidgetProcess(String),
+    /// The renderer process of the widget is Cloître's own process.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    WidgetProcessIsCloitre,
+    /// Recovering a widget is implemented on Windows only.
+    #[cfg_attr(any(not(debug_assertions), windows), allow(dead_code))]
+    WidgetRecoveryNotSupported,
+    /// The processes could not be listed or the widget's process could not be terminated;
+    /// carries the reason.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    WidgetRecoveryFailed(String),
 }
 
 impl fmt::Display for AppError {
@@ -138,6 +157,23 @@ impl fmt::Display for AppError {
             Self::UndeclaredCommand(id) => write!(f, "the widget declares no command {id:?}"),
             Self::UndeclaredLink(id) => write!(f, "the widget declares no link {id:?}"),
             Self::WidgetRequestNotAvailable => write!(f, "not available yet"),
+            Self::NoWidgetProcess(id) => {
+                write!(f, "no renderer process runs the widget {id:?}")
+            }
+            Self::AmbiguousWidgetProcess(id) => {
+                write!(f, "several renderer processes run the widget {id:?}")
+            }
+            Self::SharedWidgetProcess(id) => write!(
+                f,
+                "the renderer process of the widget {id:?} also runs another page"
+            ),
+            Self::WidgetProcessIsCloitre => {
+                write!(f, "the renderer process of the widget is Cloître itself")
+            }
+            Self::WidgetRecoveryNotSupported => write!(f, "not supported on this platform"),
+            Self::WidgetRecoveryFailed(reason) => {
+                write!(f, "the widget could not be recovered: {reason}")
+            }
         }
     }
 }

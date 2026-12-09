@@ -196,6 +196,19 @@ pub fn widget_request(
     crate::widgets::check_request(&crate::widgets::known_widgets(), &widget_id, kind, &id)
 }
 
+/// Terminates the renderer process that runs widget `widget_id` alone, so that
+/// the webview can load the widget again in a new process.
+///
+/// # Errors
+/// An unknown widget id; no renderer process, several, one that also runs
+/// another page, or Cloître's own process; a platform other than Windows; the
+/// processes could not be listed or the chosen one could not be terminated.
+#[cfg(debug_assertions)]
+#[tauri::command(async)]
+pub fn widget_recover(webview: tauri::Webview, widget_id: String) -> Result<(), AppError> {
+    crate::widget_recovery::recover(&webview, &widget_id)
+}
+
 /// Returns the file name of the recording of session `id`, or `None` when the
 /// session is not being recorded.
 #[cfg(debug_assertions)]

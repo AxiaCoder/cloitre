@@ -14,6 +14,8 @@ mod state;
 #[cfg(debug_assertions)]
 mod widget_frame;
 #[cfg(debug_assertions)]
+mod widget_recovery;
+#[cfg(debug_assertions)]
 mod widgets;
 
 use tauri::webview::PageLoadEvent;
@@ -221,6 +223,8 @@ pub fn run() {
             commands::keep_awake,
             #[cfg(debug_assertions)]
             commands::widget_request,
+            #[cfg(debug_assertions)]
+            commands::widget_recover,
         ])
         .build(context)
         .expect("error while building the app")
@@ -439,6 +443,7 @@ mod tests {
             "allow-clipboard-file-paths",
             "allow-keep-awake",
             "allow-widget-request",
+            "allow-widget-recover",
             "core:event:allow-listen",
             "core:event:allow-unlisten",
             "updater:allow-check",

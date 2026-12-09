@@ -35,6 +35,54 @@ export const THEME_TOKENS = ["--ink-1", "--text", "--line", "--crit", "--font-mo
 /** When each widget last said it was alive, in milliseconds since the epoch, by widget id. */
 export const lastAliveAt = new Map<string, number>();
 
+/** How long a widget may stay silent after its `hello` or its last `alive`, in milliseconds, before it is declared frozen. */
+export const FREEZE_TIMEOUT_MS = 5000;
+
+/** How often the panel checks whether a widget is frozen, in milliseconds. */
+const FREEZE_CHECK_INTERVAL_MS = 1000;
+
+/** Watches the `alive` messages of one widget frame. */
+export interface FreezeWatchdog {
+  /** Starts watching from now: the frame has just been greeted with `hello`. Ends a freeze. */
+  greeted: () => void;
+  /** Notes an `alive` message received now. Ignored before the first `hello` and while frozen. */
+  alive: () => void;
+  /**
+   * Whether the frame is declared frozen by this call: true once per freeze, when
+   * the timeout has run out since the last `hello` or `alive`; false until the
+   * next `greeted`.
+   */
+  check: () => boolean;
+}
+
+/**
+ * A watchdog that declares a widget frame frozen when it stays silent for
+ * `timeoutMs` milliseconds, as read on clock `now` (milliseconds). Nothing is
+ * watched before the first `greeted`.
+ */
+export function freezeWatchdog(now: () => number, timeoutMs: number = FREEZE_TIMEOUT_MS): FreezeWatchdog {
+  let lastSign: number | undefined;
+  let frozen = false;
+  return {
+    greeted: () => {
+      lastSign = now();
+      frozen = false;
+    },
+    alive: () => {
+      if (lastSign !== undefined && !frozen) {
+        lastSign = now();
+      }
+    },
+    check: () => {
+      if (lastSign === undefined || frozen || now() - lastSign < timeoutMs) {
+        return false;
+      }
+      frozen = true;
+      return true;
+    },
+  };
+}
+
 /** Whether `value` is a probe result as the widget sends it. */
 function isProbeResult(value: unknown): value is ProbeResult {
   if (typeof value !== "object" || value === null) {
@@ -187,56 +235,104 @@ function renderTable(table: HTMLTableElement, results: readonly ProbeResult[]): 
 
 /**
  * A column of the panel: the sandboxed frame of widget `widgetId` under its own
- * host, when it was last alive, and the table of what it reported. The frame is
- * greeted with `hello` and a port on its first load only, so a frame that
- * navigates itself gets no second port, and only that port's messages are read.
+ * host, when it was last alive, its freeze status and the table of what it
+ * reported. Each frame is greeted with `hello` and a new port on its first load
+ * only, so a frame that navigates itself gets no second port, and only that
+ * port's messages are read. A frame silent for {@link FREEZE_TIMEOUT_MS} is
+ * declared frozen: Rust terminates its renderer process, then the frame is
+ * replaced by a new one. Watching stops when `signal` aborts.
  */
-function frameColumn(widgetId: string, projectPath: string): HTMLElement {
+function frameColumn(widgetId: string, projectPath: string, signal: AbortSignal): HTMLElement {
   const column = document.createElement("section");
   column.style.flex = "1";
   column.style.minWidth = "0";
   column.style.overflow = "auto";
   const title = document.createElement("h3");
   title.textContent = `Widget ${widgetId}`;
-  const frame = document.createElement("iframe");
-  frame.setAttribute("sandbox", "allow-scripts");
-  frame.style.width = "100%";
-  frame.style.height = "260px";
-  frame.style.border = "1px solid var(--line)";
   const status = document.createElement("p");
-  status.textContent = "Loading";
   const alive = document.createElement("p");
   alive.textContent = "Never alive";
+  const health = document.createElement("p");
+  health.textContent = "Not frozen";
   const table = document.createElement("table");
   table.style.fontFamily = "var(--font-mono)";
   table.style.fontSize = "12px";
-  frame.addEventListener("load", () => {
-    const channel = new MessageChannel();
-    const handlers: WidgetMessageHandlers = {
-      reply: (message) => {
-        channel.port1.postMessage(message);
-      },
-      request: (request, id) => invoke("widget_request", { widgetId, kind: request, id }),
-      probes: (results) => {
-        const leaks = results.filter((entry) => !entry.blocked).length;
-        status.textContent = `${String(results.length)} probes, ${String(leaks)} leaks`;
-        renderTable(table, results);
-      },
-      alive: () => {
-        const now = Date.now();
-        lastAliveAt.set(widgetId, now);
-        alive.textContent = `Last alive at ${new Date(now).toLocaleTimeString()}`;
-      },
-    };
-    channel.port1.onmessage = (event: MessageEvent<unknown>) => {
-      void handleWidgetMessage(event.data, handlers);
-    };
-    const theme = readTheme(getComputedStyle(document.documentElement));
-    frame.contentWindow?.postMessage(helloMessage(projectPath, theme), "*", [channel.port2]);
-    status.textContent = "Waiting for the probes";
+  const watchdog = freezeWatchdog(() => Date.now());
+  let frame: HTMLIFrameElement | undefined;
+  let port: MessagePort | undefined;
+
+  /** Shows a new frame of the widget in place of the current one, and greets it on its first load. */
+  function loadFrame(): void {
+    port?.close();
+    port = undefined;
+    const next = document.createElement("iframe");
+    next.setAttribute("sandbox", "allow-scripts");
+    next.style.width = "100%";
+    next.style.height = "260px";
+    next.style.border = "1px solid var(--line)";
+    status.textContent = "Loading";
+    next.addEventListener("load", () => {
+      const channel = new MessageChannel();
+      const handlers: WidgetMessageHandlers = {
+        reply: (message) => {
+          channel.port1.postMessage(message);
+        },
+        request: (request, id) => invoke("widget_request", { widgetId, kind: request, id }),
+        probes: (results) => {
+          const leaks = results.filter((entry) => !entry.blocked).length;
+          status.textContent = `${String(results.length)} probes, ${String(leaks)} leaks`;
+          renderTable(table, results);
+        },
+        alive: () => {
+          const now = Date.now();
+          watchdog.alive();
+          lastAliveAt.set(widgetId, now);
+          alive.textContent = `Last alive at ${new Date(now).toLocaleTimeString()}`;
+        },
+      };
+      channel.port1.onmessage = (event: MessageEvent<unknown>) => {
+        void handleWidgetMessage(event.data, handlers);
+      };
+      port = channel.port1;
+      const theme = readTheme(getComputedStyle(document.documentElement));
+      next.contentWindow?.postMessage(helloMessage(projectPath, theme), "*", [channel.port2]);
+      watchdog.greeted();
+      status.textContent = "Waiting for the probes";
+    }, { once: true });
+    next.src = widgetUrl(widgetId, convertFileSrc("index.html", "widget"));
+    if (frame === undefined) {
+      title.after(next);
+    } else {
+      frame.replaceWith(next);
+    }
+    frame = next;
+  }
+
+  /** Asks Rust to terminate the frozen widget's renderer process, shows the outcome, then reloads the frame. */
+  async function recover(): Promise<void> {
+    health.textContent = "Frozen, recovering";
+    try {
+      await invoke("widget_recover", { widgetId });
+      health.textContent = `Recovered at ${new Date().toLocaleTimeString()}`;
+    } catch (error: unknown) {
+      health.textContent = `Recovery refused: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    if (!signal.aborted) {
+      loadFrame();
+    }
+  }
+
+  column.append(title, status, alive, health, table);
+  loadFrame();
+  const timer = setInterval(() => {
+    if (watchdog.check()) {
+      void recover();
+    }
+  }, FREEZE_CHECK_INTERVAL_MS);
+  signal.addEventListener("abort", () => {
+    clearInterval(timer);
+    port?.close();
   }, { once: true });
-  frame.src = widgetUrl(widgetId, convertFileSrc("index.html", "widget"));
-  column.append(title, frame, status, alive, table);
   return column;
 }
 
@@ -275,7 +371,9 @@ async function openPanel(): Promise<void> {
   close.type = "button";
   close.textContent = "Close";
   close.style.alignSelf = "flex-end";
+  const watching = new AbortController();
   close.addEventListener("click", () => {
+    watching.abort();
     panel.remove();
   });
   const columns = document.createElement("div");
@@ -287,7 +385,10 @@ async function openPanel(): Promise<void> {
   panel.append(close, columns);
   document.body.append(panel);
   const projectPath = await loadProjectPath();
-  columns.append(...TEST_WIDGETS.map((widgetId) => frameColumn(widgetId, projectPath)));
+  if (watching.signal.aborted) {
+    return;
+  }
+  columns.append(...TEST_WIDGETS.map((widgetId) => frameColumn(widgetId, projectPath, watching.signal)));
 }
 
 /** Adds the « Widget test » button to developer toolbar `controls`. Development builds only. */
