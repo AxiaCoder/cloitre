@@ -180,20 +180,30 @@ pub fn recording_mark(recordings: State<'_, RecordingRegistry>, id: u32) -> Resu
     recordings.mark(id)
 }
 
-/// Checks a request of widget `widget_id` to run the command or open the link
-/// `id` against the manifests of the known widgets. Nothing is run nor opened.
+/// Checks a request of widget `widget_id` to run the command `id`, or to open
+/// address `url` under the link `id`, against the manifests of the known
+/// widgets. `url` is required for `open` and ignored for `run`. Nothing is run
+/// nor opened.
 ///
 /// # Errors
 /// Always: the widget is unknown, the command or link is not declared in its
-/// manifest, or the request is declared but not available yet.
+/// manifest, the address is missing or outside the link, or the request is
+/// declared but not available yet.
 #[cfg(debug_assertions)]
 #[tauri::command]
 pub fn widget_request(
     widget_id: String,
     kind: crate::widgets::RequestKind,
     id: String,
+    url: Option<String>,
 ) -> Result<(), AppError> {
-    crate::widgets::check_request(&crate::widgets::known_widgets(), &widget_id, kind, &id)
+    crate::widgets::check_request(
+        &crate::widgets::known_widgets(),
+        &widget_id,
+        kind,
+        &id,
+        url.as_deref(),
+    )
 }
 
 /// Terminates the renderer process that runs widget `widget_id` alone, so that

@@ -71,6 +71,9 @@ pub enum AppError {
     /// The widget's manifest declares no link with this id.
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     UndeclaredLink(String),
+    /// The address to open is missing, or is not under the declared link with this id.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    AddressOutsideLink(String),
     /// The widget request is declared, but running commands and opening links do not exist yet.
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     WidgetRequestNotAvailable,
@@ -156,6 +159,7 @@ impl fmt::Display for AppError {
             Self::UnknownWidget(id) => write!(f, "no widget with id {id:?}"),
             Self::UndeclaredCommand(id) => write!(f, "the widget declares no command {id:?}"),
             Self::UndeclaredLink(id) => write!(f, "the widget declares no link {id:?}"),
+            Self::AddressOutsideLink(id) => write!(f, "the address is outside the link {id:?}"),
             Self::WidgetRequestNotAvailable => write!(f, "not available yet"),
             Self::NoWidgetProcess(id) => {
                 write!(f, "no renderer process runs the widget {id:?}")

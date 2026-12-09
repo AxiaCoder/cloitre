@@ -46,10 +46,11 @@ export interface RunMessage {
   commandId: string;
 }
 
-/** A widget asks to open a link declared in its manifest. */
+/** A widget asks to open address `url`, which must be under a link declared in its manifest. */
 export interface OpenMessage {
   type: "open";
   linkId: string;
+  url: string;
 }
 
 /** A widget says it is still responsive. */
@@ -60,11 +61,11 @@ export interface AliveMessage {
 /** Every message a widget may send to Cloître. */
 export type WidgetMessage = RunMessage | OpenMessage | AliveMessage;
 
-/** The string field each widget message carries besides `type`, if any. */
-const STRING_FIELD: Readonly<Record<WidgetMessage["type"], string | null>> = {
-  run: "commandId",
-  open: "linkId",
-  alive: null,
+/** The string fields each widget message carries besides `type`, in the order they are checked. */
+const STRING_FIELDS: Readonly<Record<WidgetMessage["type"], readonly string[]>> = {
+  run: ["commandId"],
+  open: ["linkId", "url"],
+  alive: [],
 };
 
 /** Whether `type` names a message a widget may send. */
@@ -76,8 +77,8 @@ function isWidgetMessageType(type: unknown): type is WidgetMessage["type"] {
  * Reads a message received from a widget.
  *
  * Returns the typed message, or the refusal to send back when `data` is not an
- * object, has no known `type`, misses its field, carries it with the wrong type,
- * or has a field the contract does not define.
+ * object, has no known `type`, misses one of its fields, carries one with the
+ * wrong type, or has a field the contract does not define.
  */
 export function parseWidgetMessage(data: unknown): WidgetMessage | RefusedMessage {
   if (typeof data !== "object" || data === null || Array.isArray(data)) {
@@ -88,20 +89,24 @@ export function parseWidgetMessage(data: unknown): WidgetMessage | RefusedMessag
   if (!isWidgetMessageType(type)) {
     return refused("unknown", "unknown message type");
   }
-  const field = STRING_FIELD[type];
-  const allowed = field === null ? ["type"] : ["type", field];
-  const unexpected = Object.keys(fields).find((key) => !allowed.includes(key));
+  const expected = STRING_FIELDS[type];
+  const unexpected = Object.keys(fields).find((key) => key !== "type" && !expected.includes(key));
   if (unexpected !== undefined) {
     return refused(type, `unexpected field ${unexpected}`);
   }
-  if (field === null) {
-    return { type: "alive" };
+  const invalid = expected.find((field) => typeof fields[field] !== "string");
+  if (invalid !== undefined) {
+    return refused(type, `missing or invalid field ${invalid}`);
   }
-  const value = fields[field];
-  if (typeof value !== "string") {
-    return refused(type, `missing or invalid field ${field}`);
+  const text = (field: string): string => fields[field] as string;
+  switch (type) {
+    case "run":
+      return { type, commandId: text("commandId") };
+    case "open":
+      return { type, linkId: text("linkId"), url: text("url") };
+    case "alive":
+      return { type };
   }
-  return type === "run" ? { type, commandId: value } : { type: "open", linkId: value };
 }
 
 /** Builds the first message to a widget, with the current contract version. */

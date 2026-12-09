@@ -134,7 +134,12 @@ describe("routeWidgetMessage", () => {
 
   it("routes run and open to a request", () => {
     expect(routeWidgetMessage({ type: "run", commandId: "echo" })).toEqual({ kind: "request", request: "run", id: "echo" });
-    expect(routeWidgetMessage({ type: "open", linkId: "home" })).toEqual({ kind: "request", request: "open", id: "home" });
+    expect(routeWidgetMessage({ type: "open", linkId: "home", url: "https://example.com/a" })).toEqual({
+      kind: "request",
+      request: "open",
+      id: "home",
+      url: "https://example.com/a",
+    });
   });
 
   it("routes alive", () => {
@@ -163,8 +168,8 @@ describe("handleWidgetMessage", () => {
     const calls: unknown[][] = [];
     const handlers: WidgetMessageHandlers = {
       reply: (message) => calls.push(["reply", message]),
-      request: (request, id) => {
-        calls.push(["request", request, id]);
+      request: (request, id, url) => {
+        calls.push(url === undefined ? ["request", request, id] : ["request", request, id, url]);
         // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Tauri rejects with the Rust error string
         return rejection === undefined ? Promise.resolve(null) : Promise.reject(rejection);
       },
@@ -197,18 +202,18 @@ describe("handleWidgetMessage", () => {
 
   it("forwards open to Rust and sends an Error refusal back as its message", async () => {
     const { handlers, calls } = recorder(new Error("not available yet"));
-    await handleWidgetMessage({ type: "open", linkId: "home" }, handlers);
+    await handleWidgetMessage({ type: "open", linkId: "home", url: "https://example.com/a" }, handlers);
     expect(calls).toEqual([
-      ["request", "open", "home"],
+      ["request", "open", "home", "https://example.com/a"],
       ["reply", { type: "refused", request: "open", reason: "not available yet" }],
     ]);
   });
 
   it("forwards open to Rust and sends its undeclared link refusal back", async () => {
     const { handlers, calls } = recorder('the widget declares no link "admin"');
-    await handleWidgetMessage({ type: "open", linkId: "admin" }, handlers);
+    await handleWidgetMessage({ type: "open", linkId: "admin", url: "https://example.com/" }, handlers);
     expect(calls).toEqual([
-      ["request", "open", "admin"],
+      ["request", "open", "admin", "https://example.com/"],
       ["reply", { type: "refused", request: "open", reason: 'the widget declares no link "admin"' }],
     ]);
   });

@@ -235,9 +235,9 @@ Keeps the system from sleeping, or lets it sleep again. The webview sends the st
 
 Registered in a development build only, like the `recording_*` commands; its `allow-widget-request` permission stays declared and granted in every build. Checks a request of a widget against the manifests of the known widgets (see [Widgets](#widgets)). Nothing is run nor opened yet: every request is refused, a declared one included.
 
-- **Arguments**: `widgetId` (string), `kind` (`"run"` or `"open"`), `id` (string, a command id for `run`, a link id for `open`).
+- **Arguments**: `widgetId` (string), `kind` (`"run"` or `"open"`), `id` (string, a command id for `run`, a link id for `open`), `url` (optional string: the address to open, required for `open`, ignored for `run`).
 - **Returns**: nothing; never succeeds yet.
-- **Refuses**: always, with one of these reasons: `no widget with id "<widgetId>"` (no known widget has this id), `the widget declares no command "<id>"` (`run` of a command the manifest does not declare), `the widget declares no link "<id>"` (`open` of a link the manifest does not declare), `not available yet` (the command or link is declared).
+- **Refuses**: always, with one of these reasons: `no widget with id "<widgetId>"` (no known widget has this id), `the widget declares no command "<id>"` (`run` of a command the manifest does not declare), `the widget declares no link "<id>"` (`open` of a link the manifest does not declare), `the address is outside the link "<id>"` (`open` without `url`, or with a `url` that does not parse, is not `https://`, has another host or port, holds a user name or password, has a path that does not start with the path of the link, or has a path holding an encoded slash or backslash (`%2f`, `%5c`, any case), even under the link; host and path are compared after parsing, so `..` and `%2e` segments are resolved first and `https://github.com/org/` lets neither `https://github.com/org-other/x` nor `https://github.com.evil.com/org/` through), `not available yet` (the command, or the address under the link, is declared).
 
 ### `widget_recover`
 
@@ -407,7 +407,7 @@ Each widget has a `manifest.json`, read and validated by Rust (`src-tauri/src/wi
 ```
 
 - `commands`: command id to command line, the program first then its arguments. A widget names a command by its id, never by its line.
-- `links`: link id to address. `commands` and `links` may be empty or absent.
+- `links`: link id to address prefix: `https://`, a host, an optional port and a path ending with `/`, with no user name or password, query or fragment. A widget may ask to open any address under that prefix: same host, same port, a path that starts with the prefix's path and holds no encoded slash or backslash (`%2f`, `%5c`). `commands` and `links` may be empty or absent.
 
 A manifest is refused, with the first reason that applies:
 
@@ -416,7 +416,7 @@ A manifest is refused, with the first reason that applies:
 - an id, a command id or a link id that is not a DNS label (1 to 63 lowercase letters, digits or hyphens, not starting or ending with a hyphen; the widget id names the widget's own host): `the widget id "<id>" must be …`, `the command id "<id>" must be …`, `the link id "<id>" must be …`;
 - `name` or `author` empty or only whitespace: `the widget name must not be blank`, `the widget author must not be blank`;
 - a command line with no element: `the command "<id>" has an empty command line`; with an empty element: `the command "<id>" has an empty element in its command line`;
-- a link that is not an `https://` address with a host: `the link "<id>" must be an https:// address with a host`.
+- a link that is not an `https://` address: `the link "<id>" must be an https:// address`; without a host: `the link "<id>" must have a host`; with a user name or password: `the link "<id>" must not hold a user name or password`; with a query, even empty: `the link "<id>" must not hold a query`; with a fragment, even empty: `the link "<id>" must not hold a fragment`; with a path that does not end with `/`: `the link "<id>" must have a path ending with /`.
 
 ### Messages
 
@@ -432,10 +432,10 @@ Cloître to widget:
 Widget to Cloître:
 
 - `{ type: "run", commandId }`: run a declared command.
-- `{ type: "open", linkId }`: open a declared link.
+- `{ type: "open", linkId, url }`: open address `url`, which must be under the declared link `linkId`.
 - `{ type: "alive" }`: the widget is still responsive. A widget that sends none for 5 seconds is frozen (see [Recovery](#recovery)).
 
-A widget message is refused when it is not an object (`the message is not an object`), has no known type (`unknown message type`), carries a field its type does not define (`unexpected field <name>`), or misses its string field (`missing or invalid field <name>`). Rust checks `run` and `open` again against the manifest through [`widget_request`](#widget_request).
+A widget message is refused when it is not an object (`the message is not an object`), has no known type (`unknown message type`), carries a field its type does not define (`unexpected field <name>`), or misses one of its string fields or carries it with another type (`missing or invalid field <name>`; `commandId` for `run`, `linkId` then `url` for `open`). Rust checks `run` and `open` again against the manifest through [`widget_request`](#widget_request).
 
 ### Recovery
 
@@ -450,5 +450,5 @@ A spike: can a third-party widget run in a frame that reaches nothing of the app
 - **App CSP**: the development CSP allows `frame-src http://widget.probe-a.localhost http://widget.probe-b.localhost widget:`: the host of each known widget and nothing else, since every `*.localhost` host reaches the local machine and the frame's own navigations are checked against this list. A test fails when a known widget has no host there or the list names anything else. The release CSP keeps `frame-src 'none'`. No capability grants anything to the frame.
 - **Frame**: `src/widget-frame.ts` shows one column per test widget, its page in an iframe with `sandbox="allow-scripts"` and no `allow-same-origin`, so the frame has an opaque origin. The address is the one `convertFileSrc("index.html", "widget")` gives, with the widget id put in the host (`widgetUrl`).
 - **Channel**: once a frame has first loaded, the webview posts it the contract's `hello` with a `MessagePort`, once only; both sides then talk through that port only. `projectPath` is the folder of the project Rust selects (`project_list`), or an empty string without one; `theme` holds the values on `:root` of `--ink-1`, `--text`, `--line`, `--crit` and `--font-mono`. A message received is read first as `{ type: "probes", results: [{ name, blocked, detail }] }`, a diagnostic of this test panel only, outside the contract; any other goes through the [contract](#messages): a refused message gets its `refused` back, `run` and `open` go to [`widget_request`](#widget_request) and its refusal comes back as `refused`, `alive` updates the time the column shows as when the widget was last alive. The column also shows the widget's freeze status: frozen and recovering, then recovered or the refusal of [`widget_recover`](#widget_recover) (see [Recovery](#recovery)).
-- **Probes**: the widget tries the network, the IPC addresses, `__TAURI_INTERNALS__`, `__TAURI__`, the WebView2 and wry message channels, the parent and top documents, storage, cookies, `window.open`, a WebSocket to the dev server and, last, navigating the app page. A probe that succeeds is shown as a leak, in red. The widget says `alive` every second and shows every message it receives. Its buttons send `run` of the declared command `echo` and of an undeclared one, `open` of the declared link `home` and of an undeclared one, and a message of unknown type; *Loop* freezes the frame in an endless loop.
+- **Probes**: the widget tries the network, the IPC addresses, `__TAURI_INTERNALS__`, `__TAURI__`, the WebView2 and wry message channels, the parent and top documents, storage, cookies, `window.open`, a WebSocket to the dev server and, last, navigating the app page. A probe that succeeds is shown as a leak, in red. The widget says `alive` every second and shows every message it receives. Its buttons send `run` of the declared command `echo` and of an undeclared one, `open` of an address under the declared link `home`, of an address outside it and of an undeclared link, and a message of unknown type; *Loop* freezes the frame in an endless loop.
 - **Where**: the *Widget test* button of the developer toolbar (Ctrl+Shift+D), present only when Vite serves the page in development (`pnpm tauri dev`).

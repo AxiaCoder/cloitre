@@ -45,8 +45,9 @@ pub struct Manifest {
     pub author: String,
     /// Declared command lines by command id: the program first, then its arguments, none empty.
     pub commands: BTreeMap<String, Vec<String>>,
-    /// Declared `https://` addresses by link id.
-    pub links: BTreeMap<String, String>,
+    /// Declared address prefixes by link id: `https://`, a host, an optional port and a
+    /// path ending with `/`; no user info, query or fragment.
+    pub links: BTreeMap<String, url::Url>,
 }
 
 /// Why a manifest is refused.
@@ -71,8 +72,39 @@ pub enum ManifestError {
     EmptyCommandLine(String),
     /// The command line of this command id holds an empty element.
     EmptyCommandArgument(String),
-    /// The address of this link id is not `https://` or has no host.
-    InvalidLink(String),
+    /// The address of this link id is not a valid link prefix, for this reason.
+    InvalidLink(String, LinkProblem),
+}
+
+/// Why the address of a link is not a valid link prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkProblem {
+    /// Not an `https://` address.
+    NotHttps,
+    /// No host.
+    NoHost,
+    /// A user name or a password.
+    UserInfo,
+    /// A query, even empty.
+    Query,
+    /// A fragment, even empty.
+    Fragment,
+    /// A path that does not end with `/`.
+    PathNotEndingWithSlash,
+}
+
+impl fmt::Display for LinkProblem {
+    /// Writes what the link address must be or must not hold.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotHttps => "must be an https:// address",
+            Self::NoHost => "must have a host",
+            Self::UserInfo => "must not hold a user name or password",
+            Self::Query => "must not hold a query",
+            Self::Fragment => "must not hold a fragment",
+            Self::PathNotEndingWithSlash => "must have a path ending with /",
+        })
+    }
 }
 
 impl fmt::Display for ManifestError {
@@ -98,9 +130,7 @@ impl fmt::Display for ManifestError {
                     "the command {id:?} has an empty element in its command line"
                 )
             }
-            Self::InvalidLink(id) => {
-                write!(f, "the link {id:?} must be an https:// address with a host")
-            }
+            Self::InvalidLink(id, problem) => write!(f, "the link {id:?} {problem}"),
         }
     }
 }
@@ -117,10 +147,58 @@ fn is_label(id: &str) -> bool {
         && !id.ends_with('-')
 }
 
-/// Tells whether `address` parses as an `https://` URL with a non-empty host.
-fn is_https_with_host(address: &str) -> bool {
-    url::Url::parse(address)
-        .is_ok_and(|url| url.scheme() == "https" && url.host_str().is_some_and(|h| !h.is_empty()))
+/// Parses `address` as a link prefix: `https://`, a host, an optional port and a
+/// path ending with `/`, without user info, query or fragment.
+///
+/// # Errors
+/// The first rule `address` breaks, as a [`LinkProblem`].
+fn parse_link(address: &str) -> Result<url::Url, LinkProblem> {
+    let link = url::Url::parse(address).map_err(|error| match error {
+        url::ParseError::EmptyHost => LinkProblem::NoHost,
+        _ => LinkProblem::NotHttps,
+    })?;
+    if link.scheme() != "https" {
+        return Err(LinkProblem::NotHttps);
+    }
+    if link.host_str().is_none_or(str::is_empty) {
+        return Err(LinkProblem::NoHost);
+    }
+    if !link.username().is_empty() || link.password().is_some() {
+        return Err(LinkProblem::UserInfo);
+    }
+    if link.query().is_some() {
+        return Err(LinkProblem::Query);
+    }
+    if link.fragment().is_some() {
+        return Err(LinkProblem::Fragment);
+    }
+    if !link.path().ends_with('/') {
+        return Err(LinkProblem::PathNotEndingWithSlash);
+    }
+    Ok(link)
+}
+
+/// Tells whether `address` parses as an `https://` URL on the host and port of
+/// link prefix `link`, without user info, with a path under the path of `link`
+/// and holding no encoded slash or backslash.
+/// Both are compared after parsing, so `..` and `%2e` segments are resolved first.
+fn is_under_link(address: &str, link: &url::Url) -> bool {
+    url::Url::parse(address).is_ok_and(|target| {
+        target.scheme() == "https"
+            && target.host_str().is_some()
+            && target.host_str() == link.host_str()
+            && target.port_or_known_default() == link.port_or_known_default()
+            && target.username().is_empty()
+            && target.password().is_none()
+            && target.path().starts_with(link.path())
+            && !has_encoded_separator(target.path())
+    })
+}
+
+/// Tells whether `path` holds an encoded slash or backslash (`%2f`, `%5c`, any case).
+fn has_encoded_separator(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.contains("%2f") || lower.contains("%5c")
 }
 
 /// Parses and validates the manifest JSON `source`.
@@ -153,20 +231,22 @@ pub fn parse_manifest(source: &str) -> Result<Manifest, ManifestError> {
             return Err(ManifestError::EmptyCommandArgument(id.clone()));
         }
     }
-    for (id, address) in &raw.links {
-        if !is_label(id) {
-            return Err(ManifestError::InvalidLinkId(id.clone()));
+    let mut links = BTreeMap::new();
+    for (id, address) in raw.links {
+        if !is_label(&id) {
+            return Err(ManifestError::InvalidLinkId(id));
         }
-        if !is_https_with_host(address) {
-            return Err(ManifestError::InvalidLink(id.clone()));
-        }
+        match parse_link(&address) {
+            Ok(link) => links.insert(id, link),
+            Err(problem) => return Err(ManifestError::InvalidLink(id, problem)),
+        };
     }
     Ok(Manifest {
         id: raw.id,
         name: raw.name,
         author: raw.author,
         commands: raw.commands,
-        links: raw.links,
+        links,
     })
 }
 
@@ -185,16 +265,18 @@ pub fn known_widgets() -> Vec<Manifest> {
 pub enum RequestKind {
     /// Run a declared command.
     Run,
-    /// Open a declared link.
+    /// Open an address under a declared link.
     Open,
 }
 
-/// Checks a request of widget `widget_id` to run command `id` or open link `id`
-/// against the manifests in `widgets`.
+/// Checks a request of widget `widget_id` to run command `id`, or to open
+/// address `url` under link `id`, against the manifests in `widgets`. `url` is
+/// required for [`RequestKind::Open`] and ignored for [`RequestKind::Run`].
 ///
 /// # Errors
-/// Always refuses: [`AppError::UnknownWidget`], [`AppError::UndeclaredCommand`] or
-/// [`AppError::UndeclaredLink`] when the manifest does not allow the request,
+/// Always refuses: [`AppError::UnknownWidget`], [`AppError::UndeclaredCommand`],
+/// [`AppError::UndeclaredLink`] or [`AppError::AddressOutsideLink`] (`url` missing
+/// or not under the link) when the manifest does not allow the request,
 /// [`AppError::WidgetRequestNotAvailable`] when it does, since nothing is run nor
 /// opened yet.
 pub fn check_request(
@@ -202,6 +284,7 @@ pub fn check_request(
     widget_id: &str,
     kind: RequestKind,
     id: &str,
+    url: Option<&str>,
 ) -> Result<(), AppError> {
     let widget = widgets
         .iter()
@@ -211,10 +294,18 @@ pub fn check_request(
         RequestKind::Run if !widget.commands.contains_key(id) => {
             Err(AppError::UndeclaredCommand(id.to_owned()))
         }
-        RequestKind::Open if !widget.links.contains_key(id) => {
-            Err(AppError::UndeclaredLink(id.to_owned()))
+        RequestKind::Run => Err(AppError::WidgetRequestNotAvailable),
+        RequestKind::Open => {
+            let link = widget
+                .links
+                .get(id)
+                .ok_or_else(|| AppError::UndeclaredLink(id.to_owned()))?;
+            if url.is_some_and(|address| is_under_link(address, link)) {
+                Err(AppError::WidgetRequestNotAvailable)
+            } else {
+                Err(AppError::AddressOutsideLink(id.to_owned()))
+            }
         }
-        RequestKind::Run | RequestKind::Open => Err(AppError::WidgetRequestNotAvailable),
     }
 }
 
@@ -230,7 +321,7 @@ mod tests {
             "name": "Sample widget",
             "author": "Example author",
             "commands": { "build": ["tool", "build"] },
-            "links": { "docs": "https://example.com/docs" }
+            "links": { "docs": "https://example.com/docs/" }
         });
         if value.is_null() {
             manifest.as_object_mut().unwrap().remove(field);
@@ -252,7 +343,7 @@ mod tests {
         assert_eq!(manifest.name, "Sample widget");
         assert_eq!(manifest.author, "Example author");
         assert_eq!(manifest.commands["build"], ["tool", "build"]);
-        assert_eq!(manifest.links["docs"], "https://example.com/docs");
+        assert_eq!(manifest.links["docs"].as_str(), "https://example.com/docs/");
     }
 
     #[test]
@@ -399,20 +490,53 @@ mod tests {
     }
 
     #[test]
-    fn a_link_that_is_not_https_with_a_host_is_refused() {
-        for address in [
-            "http://example.com/",
-            "file:///etc/hosts",
-            "javascript:alert(1)",
-            "https://",
-            "example.com",
+    fn a_link_that_is_not_a_valid_prefix_is_refused_with_its_problem() {
+        for (address, problem) in [
+            ("http://example.com/", LinkProblem::NotHttps),
+            ("file:///etc/hosts", LinkProblem::NotHttps),
+            ("javascript:alert(1)", LinkProblem::NotHttps),
+            ("example.com/", LinkProblem::NotHttps),
+            ("https://", LinkProblem::NoHost),
+            ("https://user@example.com/", LinkProblem::UserInfo),
+            ("https://:secret@example.com/", LinkProblem::UserInfo),
+            ("https://example.com/docs/?page=1", LinkProblem::Query),
+            ("https://example.com/docs/?", LinkProblem::Query),
+            ("https://example.com/docs/#top", LinkProblem::Fragment),
+            ("https://example.com/docs/#", LinkProblem::Fragment),
+            (
+                "https://example.com/docs",
+                LinkProblem::PathNotEndingWithSlash,
+            ),
+            (
+                "https://example.com/docs/index.html",
+                LinkProblem::PathNotEndingWithSlash,
+            ),
         ] {
             let source = manifest_with("links", serde_json::json!({ "docs": address }));
             assert_eq!(
                 parse_manifest(&source),
-                Err(ManifestError::InvalidLink("docs".to_owned())),
+                Err(ManifestError::InvalidLink("docs".to_owned(), problem)),
                 "{address}"
             );
+        }
+    }
+
+    #[test]
+    fn a_link_prefix_may_have_a_port_and_is_kept_parsed() {
+        for (address, parsed) in [
+            ("https://example.com", "https://example.com/"),
+            (
+                "https://example.com:8443/docs/",
+                "https://example.com:8443/docs/",
+            ),
+            (
+                "https://EXAMPLE.com:443/a/../docs/",
+                "https://example.com/docs/",
+            ),
+        ] {
+            let source = manifest_with("links", serde_json::json!({ "docs": address }));
+            let manifest = parse_manifest(&source).unwrap();
+            assert_eq!(manifest.links["docs"].as_str(), parsed, "{address}");
         }
     }
 
@@ -454,8 +578,28 @@ mod tests {
                 "the command \"build\" has an empty element in its command line".to_owned(),
             ),
             (
-                ManifestError::InvalidLink("docs".to_owned()),
-                "the link \"docs\" must be an https:// address with a host".to_owned(),
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::NotHttps),
+                "the link \"docs\" must be an https:// address".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::NoHost),
+                "the link \"docs\" must have a host".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::UserInfo),
+                "the link \"docs\" must not hold a user name or password".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::Query),
+                "the link \"docs\" must not hold a query".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::Fragment),
+                "the link \"docs\" must not hold a fragment".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::PathNotEndingWithSlash),
+                "the link \"docs\" must have a path ending with /".to_owned(),
             ),
         ] {
             assert_eq!(refusal.to_string(), reason);
@@ -464,14 +608,16 @@ mod tests {
 
     #[test]
     fn a_request_from_an_unknown_widget_is_refused() {
-        let refusal = check_request(&[probe()], "other", RequestKind::Run, "echo").unwrap_err();
+        let refusal =
+            check_request(&[probe()], "other", RequestKind::Run, "echo", None).unwrap_err();
         assert_eq!(refusal, AppError::UnknownWidget("other".to_owned()));
         assert_eq!(refusal.to_string(), "no widget with id \"other\"");
     }
 
     #[test]
     fn running_an_undeclared_command_is_refused() {
-        let refusal = check_request(&[probe()], "probe-a", RequestKind::Run, "home").unwrap_err();
+        let refusal =
+            check_request(&[probe()], "probe-a", RequestKind::Run, "home", None).unwrap_err();
         assert_eq!(refusal, AppError::UndeclaredCommand("home".to_owned()));
         assert_eq!(
             refusal.to_string(),
@@ -481,18 +627,132 @@ mod tests {
 
     #[test]
     fn opening_an_undeclared_link_is_refused() {
-        let refusal = check_request(&[probe()], "probe-a", RequestKind::Open, "echo").unwrap_err();
+        let refusal = check_request(
+            &[probe()],
+            "probe-a",
+            RequestKind::Open,
+            "echo",
+            Some("https://example.com/"),
+        )
+        .unwrap_err();
         assert_eq!(refusal, AppError::UndeclaredLink("echo".to_owned()));
         assert_eq!(refusal.to_string(), "the widget declares no link \"echo\"");
     }
 
     #[test]
     fn a_declared_command_or_link_is_refused_as_not_available_yet() {
-        for (kind, id) in [(RequestKind::Run, "echo"), (RequestKind::Open, "home")] {
-            let refusal = check_request(&[probe()], "probe-a", kind, id).unwrap_err();
+        for (kind, id, url) in [
+            (RequestKind::Run, "echo", None),
+            (RequestKind::Open, "home", Some("https://example.com/")),
+            (
+                RequestKind::Open,
+                "home",
+                Some("https://example.com/widgets/probe?tab=1#top"),
+            ),
+        ] {
+            let refusal = check_request(&[probe()], "probe-a", kind, id, url).unwrap_err();
             assert_eq!(refusal, AppError::WidgetRequestNotAvailable);
             assert_eq!(refusal.to_string(), "not available yet");
         }
+    }
+
+    /// Returns a widget whose link `code` is the prefix `prefix`.
+    fn widget_with_link(prefix: &str) -> Manifest {
+        let source = manifest_with("links", serde_json::json!({ "code": prefix }));
+        parse_manifest(&source).unwrap()
+    }
+
+    /// Checks opening `url` under link `code` of a widget whose link `code` is `prefix`.
+    fn open(prefix: &str, url: Option<&str>) -> AppError {
+        check_request(
+            &[widget_with_link(prefix)],
+            "sample",
+            RequestKind::Open,
+            "code",
+            url,
+        )
+        .unwrap_err()
+    }
+
+    #[test]
+    fn an_address_under_the_link_is_refused_as_not_available_yet() {
+        for url in [
+            "https://github.com/org/",
+            "https://github.com/org/repo/issues",
+            "https://github.com/org/my%20repo/",
+            "https://GitHub.com:443/org/repo",
+            "https://github.com/org/a/../repo/",
+            "https://github.com/org/repo?q=1#top",
+        ] {
+            assert_eq!(
+                open("https://github.com/org/", Some(url)),
+                AppError::WidgetRequestNotAvailable,
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_address_outside_the_link_is_refused() {
+        for url in [
+            "https://github.com/org-other/x",
+            "https://github.com/org",
+            "https://github.com/",
+            "https://github.com.evil.com/org/",
+            "https://evil.com/github.com/org/",
+            "https://github.com:8443/org/",
+            "https://user@github.com/org/",
+            "https://user:secret@github.com/org/",
+            "https://github.com/org/../other/",
+            "https://github.com/org/%2e%2e/other/",
+            "https://github.com/org/.%2E/other/",
+            "https://github.com/org/..%2fx",
+            "https://github.com/org/..%2Fx",
+            "https://github.com/org/..%5Cx",
+            "https://github.com/org/..%5cx",
+            "http://github.com/org/",
+            "javascript:alert(1)",
+            "github.com/org/",
+            "",
+        ] {
+            let refusal = open("https://github.com/org/", Some(url));
+            assert_eq!(
+                refusal,
+                AppError::AddressOutsideLink("code".to_owned()),
+                "{url}"
+            );
+            assert_eq!(
+                refusal.to_string(),
+                "the address is outside the link \"code\""
+            );
+        }
+    }
+
+    #[test]
+    fn an_address_outside_a_link_with_a_port_is_refused() {
+        let prefix = "https://example.com:8443/docs/";
+        assert_eq!(
+            open(prefix, Some("https://example.com:8443/docs/a")),
+            AppError::WidgetRequestNotAvailable
+        );
+        for url in [
+            "https://example.com/docs/a",
+            "https://example.com:9443/docs/a",
+        ] {
+            assert_eq!(
+                open(prefix, Some(url)),
+                AppError::AddressOutsideLink("code".to_owned()),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn opening_a_link_without_an_address_is_refused() {
+        assert_eq!(
+            open("https://github.com/org/", None),
+            AppError::AddressOutsideLink("code".to_owned())
+        );
     }
 
     #[test]

@@ -155,7 +155,8 @@ export function selectedProjectPath(list: ProjectList): string {
 export type RoutedMessage =
   | { kind: "probes"; results: ProbeResult[] }
   | { kind: "refused"; reply: RefusedMessage }
-  | { kind: "request"; request: "run" | "open"; id: string }
+  | { kind: "request"; request: "run"; id: string }
+  | { kind: "request"; request: "open"; id: string; url: string }
   | { kind: "alive" };
 
 /** Decides what the panel does with message data `data` received from a widget. */
@@ -171,7 +172,7 @@ export function routeWidgetMessage(data: unknown): RoutedMessage {
     case "run":
       return { kind: "request", request: "run", id: message.commandId };
     case "open":
-      return { kind: "request", request: "open", id: message.linkId };
+      return { kind: "request", request: "open", id: message.linkId, url: message.url };
     case "alive":
       return { kind: "alive" };
   }
@@ -181,8 +182,8 @@ export function routeWidgetMessage(data: unknown): RoutedMessage {
 export interface WidgetMessageHandlers {
   /** Sends `message` back to the widget on its port. */
   reply: (message: CloitreMessage) => void;
-  /** Asks Rust for request `request` of command or link `id`; rejects with the refusal reason. */
-  request: (request: "run" | "open", id: string) => Promise<unknown>;
+  /** Asks Rust for request `request` of command or link `id`, with address `url` for `open`; rejects with the refusal reason. */
+  request: (request: "run" | "open", id: string, url?: string) => Promise<unknown>;
   /** Shows the probe results of the test widget. */
   probes: (results: ProbeResult[]) => void;
   /** Notes that the widget is alive. */
@@ -208,7 +209,9 @@ export async function handleWidgetMessage(data: unknown, handlers: WidgetMessage
       return;
     case "request":
       try {
-        await handlers.request(routed.request, routed.id);
+        await (routed.request === "open"
+          ? handlers.request(routed.request, routed.id, routed.url)
+          : handlers.request(routed.request, routed.id));
       } catch (error: unknown) {
         handlers.reply(refused(routed.request, error instanceof Error ? error.message : String(error)));
       }
@@ -277,7 +280,7 @@ function frameColumn(widgetId: string, projectPath: string, signal: AbortSignal)
         reply: (message) => {
           channel.port1.postMessage(message);
         },
-        request: (request, id) => invoke("widget_request", { widgetId, kind: request, id }),
+        request: (request, id, url) => invoke("widget_request", { widgetId, kind: request, id, url }),
         probes: (results) => {
           const leaks = results.filter((entry) => !entry.blocked).length;
           status.textContent = `${String(results.length)} probes, ${String(leaks)} leaks`;

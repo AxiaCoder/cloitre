@@ -12,7 +12,11 @@ import {
 describe("parseWidgetMessage", () => {
   it("accepts well-formed run, open and alive messages", () => {
     expect(parseWidgetMessage({ type: "run", commandId: "build" })).toEqual({ type: "run", commandId: "build" });
-    expect(parseWidgetMessage({ type: "open", linkId: "docs" })).toEqual({ type: "open", linkId: "docs" });
+    expect(parseWidgetMessage({ type: "open", linkId: "docs", url: "https://example.com/docs/a" })).toEqual({
+      type: "open",
+      linkId: "docs",
+      url: "https://example.com/docs/a",
+    });
     expect(parseWidgetMessage({ type: "alive" })).toEqual({ type: "alive" });
   });
 
@@ -33,9 +37,18 @@ describe("parseWidgetMessage", () => {
     expect(parseWidgetMessage({ type: "run", commandId: 1 })).toEqual(
       refused("run", "missing or invalid field commandId"),
     );
-    expect(parseWidgetMessage({ type: "open", linkId: null })).toEqual(
+    expect(parseWidgetMessage({ type: "open", linkId: null, url: "https://example.com/" })).toEqual(
       refused("open", "missing or invalid field linkId"),
     );
+  });
+
+  it("refuses an open message whose url is missing or not a string", () => {
+    expect(parseWidgetMessage({ type: "open", linkId: "docs" })).toEqual(refused("open", "missing or invalid field url"));
+    for (const url of [null, 1, ["https://example.com/"], { href: "https://example.com/" }]) {
+      expect(parseWidgetMessage({ type: "open", linkId: "docs", url })).toEqual(
+        refused("open", "missing or invalid field url"),
+      );
+    }
   });
 
   it("refuses a message with a field the contract does not define", () => {
@@ -45,6 +58,9 @@ describe("parseWidgetMessage", () => {
     );
     expect(parseWidgetMessage({ type: "open", commandId: "build" })).toEqual(
       refused("open", "unexpected field commandId"),
+    );
+    expect(parseWidgetMessage({ type: "run", commandId: "build", url: "https://example.com/" })).toEqual(
+      refused("run", "unexpected field url"),
     );
   });
 });

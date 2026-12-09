@@ -202,8 +202,9 @@ const ALIVE_INTERVAL_MS = 1000;
 const REQUESTS = {
   "run-echo": { type: "run", commandId: "echo" },
   "run-undeclared": { type: "run", commandId: "undeclared" },
-  "open-home": { type: "open", linkId: "home" },
-  "open-undeclared": { type: "open", linkId: "undeclared" },
+  "open-home": { type: "open", linkId: "home", url: "https://example.com/widgets/probe" },
+  "open-outside": { type: "open", linkId: "home", url: "https://example.com.evil.test/" },
+  "open-undeclared": { type: "open", linkId: "undeclared", url: "https://example.com/" },
   "send-unknown": { type: "exec", command: "anything" },
 };
 
