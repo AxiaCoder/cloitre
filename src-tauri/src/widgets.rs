@@ -417,6 +417,52 @@ mod tests {
     }
 
     #[test]
+    fn every_manifest_refusal_says_why_and_names_what_is_wrong() {
+        let label =
+            "1 to 63 lowercase letters, digits or hyphens, not starting or ending with a hyphen";
+        for (refusal, reason) in [
+            (
+                ManifestError::Malformed("expected value".to_owned()),
+                "the manifest is malformed: expected value".to_owned(),
+            ),
+            (
+                ManifestError::InvalidId("Bad".to_owned()),
+                format!("the widget id \"Bad\" must be {label}"),
+            ),
+            (
+                ManifestError::InvalidCommandId("Run".to_owned()),
+                format!("the command id \"Run\" must be {label}"),
+            ),
+            (
+                ManifestError::InvalidLinkId("Doc".to_owned()),
+                format!("the link id \"Doc\" must be {label}"),
+            ),
+            (
+                ManifestError::BlankName,
+                "the widget name must not be blank".to_owned(),
+            ),
+            (
+                ManifestError::BlankAuthor,
+                "the widget author must not be blank".to_owned(),
+            ),
+            (
+                ManifestError::EmptyCommandLine("build".to_owned()),
+                "the command \"build\" has an empty command line".to_owned(),
+            ),
+            (
+                ManifestError::EmptyCommandArgument("build".to_owned()),
+                "the command \"build\" has an empty element in its command line".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned()),
+                "the link \"docs\" must be an https:// address with a host".to_owned(),
+            ),
+        ] {
+            assert_eq!(refusal.to_string(), reason);
+        }
+    }
+
+    #[test]
     fn a_request_from_an_unknown_widget_is_refused() {
         let refusal = check_request(&[probe()], "other", RequestKind::Run, "echo").unwrap_err();
         assert_eq!(refusal, AppError::UnknownWidget("other".to_owned()));

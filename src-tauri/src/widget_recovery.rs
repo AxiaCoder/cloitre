@@ -195,6 +195,36 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_renderer_is_refused_even_beside_an_isolated_one() {
+        let isolated = renderer(3, &["http://widget.probe-a.localhost/index.html"]);
+        let shared = renderer(
+            2,
+            &[
+                "http://tauri.localhost/",
+                "http://widget.probe-a.localhost/index.html",
+            ],
+        );
+        for processes in [
+            [isolated.clone(), shared.clone()],
+            [shared.clone(), isolated.clone()],
+        ] {
+            let refusal =
+                select_process(&widgets(), "probe-a", &processes, CLOITRE_PID).unwrap_err();
+            assert_eq!(refusal, AppError::SharedWidgetProcess("probe-a".to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_renderer_of_the_app_page_alone_is_never_chosen() {
+        let processes = [
+            renderer(2, &["http://tauri.localhost/", "http://localhost:1420/"]),
+            renderer(3, &["http://widget.probe-b.localhost/index.html"]),
+        ];
+        let refusal = select_process(&widgets(), "probe-a", &processes, CLOITRE_PID).unwrap_err();
+        assert_eq!(refusal, AppError::NoWidgetProcess("probe-a".to_owned()));
+    }
+
+    #[test]
     fn no_renderer_of_the_widget_is_refused() {
         let processes = [
             renderer(2, &["http://tauri.localhost/"]),
@@ -250,6 +280,34 @@ mod tests {
             AppError::WidgetRecoveryNotSupported.to_string(),
             "not supported on this platform"
         );
+    }
+
+    #[test]
+    fn every_other_recovery_refusal_reads_as_a_sentence() {
+        for (refusal, sentence) in [
+            (
+                AppError::UnknownWidget("probe-c".to_owned()),
+                "no widget with id \"probe-c\"",
+            ),
+            (
+                AppError::AmbiguousWidgetProcess("probe-a".to_owned()),
+                "several renderer processes run the widget \"probe-a\"",
+            ),
+            (
+                AppError::SharedWidgetProcess("probe-a".to_owned()),
+                "the renderer process of the widget \"probe-a\" also runs another page",
+            ),
+            (
+                AppError::WidgetProcessIsCloitre,
+                "the renderer process of the widget is Cloître itself",
+            ),
+            (
+                AppError::WidgetRecoveryFailed("access denied".to_owned()),
+                "the widget could not be recovered: access denied",
+            ),
+        ] {
+            assert_eq!(refusal.to_string(), sentence);
+        }
     }
 
     #[test]

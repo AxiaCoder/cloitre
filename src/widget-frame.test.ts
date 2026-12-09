@@ -204,6 +204,21 @@ describe("handleWidgetMessage", () => {
     ]);
   });
 
+  it("forwards open to Rust and sends its undeclared link refusal back", async () => {
+    const { handlers, calls } = recorder('the widget declares no link "admin"');
+    await handleWidgetMessage({ type: "open", linkId: "admin" }, handlers);
+    expect(calls).toEqual([
+      ["request", "open", "admin"],
+      ["reply", { type: "refused", request: "open", reason: 'the widget declares no link "admin"' }],
+    ]);
+  });
+
+  it("answers an unknown message type without asking Rust", async () => {
+    const { handlers, calls } = recorder();
+    await handleWidgetMessage({ type: "exec", command: "rm" }, handlers);
+    expect(calls).toEqual([["reply", { type: "refused", request: "unknown", reason: "unknown message type" }]]);
+  });
+
   it("sends nothing back when Rust accepts", async () => {
     const { handlers, calls } = recorder();
     await handleWidgetMessage({ type: "run", commandId: "echo" }, handlers);
