@@ -84,6 +84,11 @@ describe("the widget frame panel", () => {
     expect(source).toContain("[channel.port2]");
   });
 
+  it("hands the port over on the frame's first load only", () => {
+    expect(source.match(/addEventListener\("load"/g)).toHaveLength(1);
+    expect(source).toMatch(/addEventListener\("load", \(\) => \{[\s\S]*?\}, \{ once: true \}\);/);
+  });
+
   it("is loaded by the app page in a development build only", () => {
     const main = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
     expect(main.match(/import\("\.\/widget-frame"\)/g)).toHaveLength(1);

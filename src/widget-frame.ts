@@ -83,8 +83,9 @@ function renderTable(table: HTMLTableElement, results: readonly ProbeResult[]): 
 
 /**
  * A column of the panel: the sandboxed frame served as `variant`, and the table
- * of what it reported. The frame is greeted with a port once loaded, and only
- * that port's messages are read.
+ * of what it reported. The frame is greeted with a port on its first load only,
+ * so a frame that navigates itself gets no second port, and only that port's
+ * messages are read.
  */
 function frameColumn(variant: FrameVariant): HTMLElement {
   const column = document.createElement("section");
@@ -116,7 +117,7 @@ function frameColumn(variant: FrameVariant): HTMLElement {
     };
     frame.contentWindow?.postMessage({ type: "hello" }, "*", [channel.port2]);
     status.textContent = "Waiting for the probes";
-  });
+  }, { once: true });
   frame.src = widgetUrl(variant);
   column.append(title, frame, status, table);
   return column;
