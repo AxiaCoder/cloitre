@@ -11,6 +11,8 @@ mod pty;
 mod recording;
 mod session;
 mod state;
+#[cfg(debug_assertions)]
+mod widget_frame;
 
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, DragDropEvent, Manager, RunEvent, Runtime, Window, WindowEvent};
@@ -127,7 +129,8 @@ const CHECKS_FOR_UPDATES: bool = !cfg!(debug_assertions);
 /// In a development build, sessions are recorded in its `recordings` folder,
 /// and their recordings closed whenever they are stopped; a release build
 /// records nothing and registers no `recording_*` command but `recording_enabled`.
-/// Only a release build registers the updater plugin (see [`CHECKS_FOR_UPDATES`]).
+/// Only a release build registers the updater plugin (see [`CHECKS_FOR_UPDATES`]),
+/// and only a development build the `widget` protocol of the test widget frame.
 /// Before anything else, DLLs loaded by bare name are limited to the
 /// executable's folder and `System32` (see [`restrict_dll_search`]).
 ///
@@ -145,6 +148,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init());
     if CHECKS_FOR_UPDATES {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    #[cfg(debug_assertions)]
+    {
+        builder = widget_frame::register(builder);
     }
     builder
         .manage(PtyRegistry::default())
