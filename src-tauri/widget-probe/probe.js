@@ -215,7 +215,33 @@ function showAnswer(text) {
   document.getElementById("answers").prepend(item);
 }
 
-/** Talks through `port`: shows every answer, says alive every second, wires the request buttons, then reports the probes. */
+/** How long the Hide button keeps the widget hidden, in milliseconds. */
+const HIDE_MS = 5000;
+
+/** Shows `results` in the probe table, a probe that was not blocked as a leak in red, and a count above it. */
+function showProbes(results) {
+  const leaks = results.filter((entry) => !entry.blocked).length;
+  document.getElementById("probe-summary").textContent = `${results.length} probes, ${leaks} leaks`;
+  const table = document.getElementById("probes");
+  table.replaceChildren();
+  table.style.fontFamily = "monospace";
+  table.style.fontSize = "12px";
+  for (const { name, blocked, detail } of results) {
+    const row = table.insertRow();
+    if (!blocked) {
+      row.style.color = "#e07a6a";
+      row.style.background = "rgba(224, 122, 106, 0.1)";
+    }
+    for (const text of [name, blocked ? "blocked" : "LEAK", detail]) {
+      const cell = row.insertCell();
+      cell.textContent = text;
+      cell.style.padding = "2px 6px";
+      cell.style.verticalAlign = "top";
+    }
+  }
+}
+
+/** Talks through `port`: shows every answer, says alive every second, wires the request and Hide buttons, then shows the probes. */
 function start(port) {
   const state = document.getElementById("state");
   port.onmessage = (event) => {
@@ -229,10 +255,16 @@ function start(port) {
       port.postMessage(message);
     });
   }
+  document.getElementById("hide").addEventListener("click", () => {
+    port.postMessage({ type: "visibility", hidden: true });
+    setTimeout(() => {
+      port.postMessage({ type: "visibility", hidden: false });
+    }, HIDE_MS);
+  });
   state.textContent = "Probing";
   void runProbes().then((results) => {
-    port.postMessage({ type: "probes", results });
-    state.textContent = "Probes sent";
+    showProbes(results);
+    state.textContent = "Probes done";
   });
 }
 

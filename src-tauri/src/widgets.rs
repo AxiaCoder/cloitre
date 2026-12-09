@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 
@@ -27,6 +27,7 @@ struct RawManifest {
     id: String,
     name: String,
     author: String,
+    scope: Option<String>,
     #[serde(default)]
     commands: BTreeMap<String, Vec<String>>,
     #[serde(default)]
@@ -43,12 +44,24 @@ pub struct Manifest {
     pub name: String,
     /// Author shown to the user, never blank.
     pub author: String,
+    /// Where the widget lives: in each project, or once for every project.
+    pub scope: WidgetScope,
     /// Declared command lines by command id: the program first, then its arguments, none empty.
     pub commands: BTreeMap<String, Vec<String>>,
     /// Declared address prefixes by link id: `https://`, a host, an optional port and a
     /// path ending with `/` and holding no encoded slash or backslash; no user info,
     /// query or fragment.
     pub links: BTreeMap<String, url::Url>,
+}
+
+/// Where a widget lives, read from the `scope` of its manifest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WidgetScope {
+    /// `"project"`: the widget belongs to each project.
+    Project,
+    /// `"global"`: the widget is the same for every project.
+    Global,
 }
 
 /// Why a manifest is refused.
@@ -69,6 +82,10 @@ pub enum ManifestError {
     BlankName,
     /// `author` is empty or only whitespace.
     BlankAuthor,
+    /// `scope` is absent.
+    MissingScope,
+    /// `scope` is neither `"project"` nor `"global"`; carries the value found.
+    UnknownScope(String),
     /// The command line of this command id has no element.
     EmptyCommandLine(String),
     /// The command line of this command id holds an empty element.
@@ -127,6 +144,11 @@ impl fmt::Display for ManifestError {
             Self::InvalidLinkId(id) => write!(f, "the link id {id:?} must be {LABEL}"),
             Self::BlankName => write!(f, "the widget name must not be blank"),
             Self::BlankAuthor => write!(f, "the widget author must not be blank"),
+            Self::MissingScope => write!(f, "the widget scope is missing"),
+            Self::UnknownScope(scope) => write!(
+                f,
+                "the widget scope {scope:?} must be \"project\" or \"global\""
+            ),
             Self::EmptyCommandLine(id) => write!(f, "the command {id:?} has an empty command line"),
             Self::EmptyCommandArgument(id) => {
                 write!(
@@ -228,6 +250,12 @@ pub fn parse_manifest(source: &str) -> Result<Manifest, ManifestError> {
     if raw.author.trim().is_empty() {
         return Err(ManifestError::BlankAuthor);
     }
+    let scope = match raw.scope.as_deref() {
+        None => return Err(ManifestError::MissingScope),
+        Some("project") => WidgetScope::Project,
+        Some("global") => WidgetScope::Global,
+        Some(other) => return Err(ManifestError::UnknownScope(other.to_owned())),
+    };
     for (id, line) in &raw.commands {
         if !is_label(id) {
             return Err(ManifestError::InvalidCommandId(id.clone()));
@@ -253,6 +281,7 @@ pub fn parse_manifest(source: &str) -> Result<Manifest, ManifestError> {
         id: raw.id,
         name: raw.name,
         author: raw.author,
+        scope,
         commands: raw.commands,
         links,
     })
@@ -265,6 +294,65 @@ pub fn known_widgets() -> Vec<Manifest> {
         .iter()
         .filter_map(|source| parse_manifest(source).ok())
         .collect()
+}
+
+/// Name given to a refused widget whose manifest holds no readable name.
+pub const UNNAMED_WIDGET: &str = "Unnamed widget";
+
+/// A known widget as the webview lists it, serialized with a `status` tag.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum WidgetEntry {
+    /// The manifest validates: the widget can be shown.
+    Ready {
+        /// Widget id from the manifest.
+        id: String,
+        /// Name from the manifest.
+        name: String,
+        /// Scope from the manifest.
+        scope: WidgetScope,
+    },
+    /// The manifest is refused: the widget cannot be shown.
+    Refused {
+        /// The `name` of the manifest when it is a non-blank string, otherwise [`UNNAMED_WIDGET`].
+        name: String,
+        /// Why the manifest is refused, as written by [`ManifestError`]'s `Display`.
+        reason: String,
+    },
+}
+
+/// Lists the widgets whose manifest JSON are `sources`, in the same order,
+/// each ready or refused with its reason.
+pub fn list_widgets(sources: &[&str]) -> Vec<WidgetEntry> {
+    sources
+        .iter()
+        .map(|source| match parse_manifest(source) {
+            Ok(manifest) => WidgetEntry::Ready {
+                id: manifest.id,
+                name: manifest.name,
+                scope: manifest.scope,
+            },
+            Err(error) => WidgetEntry::Refused {
+                name: readable_name(source),
+                reason: error.to_string(),
+            },
+        })
+        .collect()
+}
+
+/// Returns the `name` of manifest JSON `source` when it is a non-blank string,
+/// otherwise [`UNNAMED_WIDGET`].
+fn readable_name(source: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(source)
+        .ok()
+        .and_then(|value| value.get("name")?.as_str().map(str::to_owned))
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| UNNAMED_WIDGET.to_owned())
+}
+
+/// Lists the embedded widgets, each ready or refused with its reason.
+pub fn embedded_widget_list() -> Vec<WidgetEntry> {
+    list_widgets(EMBEDDED_MANIFESTS)
 }
 
 /// What a widget asks Cloître to do.
@@ -328,6 +416,7 @@ mod tests {
             "id": "sample",
             "name": "Sample widget",
             "author": "Example author",
+            "scope": "project",
             "commands": { "build": ["tool", "build"] },
             "links": { "docs": "https://example.com/docs/" }
         });
@@ -350,6 +439,7 @@ mod tests {
         assert_eq!(manifest.id, "sample");
         assert_eq!(manifest.name, "Sample widget");
         assert_eq!(manifest.author, "Example author");
+        assert_eq!(manifest.scope, WidgetScope::Project);
         assert_eq!(manifest.commands["build"], ["tool", "build"]);
         assert_eq!(manifest.links["docs"].as_str(), "https://example.com/docs/");
     }
@@ -553,6 +643,150 @@ mod tests {
     }
 
     #[test]
+    fn the_scope_is_project_or_global() {
+        let global = manifest_with("scope", "global".into());
+        assert_eq!(parse_manifest(&global).unwrap().scope, WidgetScope::Global);
+    }
+
+    #[test]
+    fn a_manifest_without_scope_is_refused() {
+        let source = manifest_with("scope", serde_json::Value::Null);
+        assert_eq!(parse_manifest(&source), Err(ManifestError::MissingScope));
+    }
+
+    #[test]
+    fn an_unknown_scope_is_refused() {
+        let source = manifest_with("scope", "team".into());
+        assert_eq!(
+            parse_manifest(&source),
+            Err(ManifestError::UnknownScope("team".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_scope_in_another_case_is_refused() {
+        let source = manifest_with("scope", "Project".into());
+        assert_eq!(
+            parse_manifest(&source),
+            Err(ManifestError::UnknownScope("Project".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_null_scope_is_refused_as_missing() {
+        let source = manifest_with("scope", "project".into()).replace("\"project\"", "null");
+        assert_eq!(parse_manifest(&source), Err(ManifestError::MissingScope));
+    }
+
+    #[test]
+    fn a_scope_that_is_not_a_string_is_refused() {
+        let source = manifest_with("scope", 1.into());
+        assert!(matches!(
+            parse_manifest(&source),
+            Err(ManifestError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn the_embedded_probes_are_one_project_and_one_global_widget() {
+        let scopes: Vec<WidgetScope> = known_widgets()
+            .into_iter()
+            .map(|widget| widget.scope)
+            .collect();
+        assert_eq!(scopes, [WidgetScope::Project, WidgetScope::Global]);
+    }
+
+    #[test]
+    fn the_list_keeps_the_order_and_tells_ready_from_refused() {
+        let ready = manifest_with("scope", "global".into());
+        let refused = manifest_with("scope", "team".into());
+        assert_eq!(
+            list_widgets(&[&ready, &refused, "not json"]),
+            [
+                WidgetEntry::Ready {
+                    id: "sample".to_owned(),
+                    name: "Sample widget".to_owned(),
+                    scope: WidgetScope::Global,
+                },
+                WidgetEntry::Refused {
+                    name: "Sample widget".to_owned(),
+                    reason: "the widget scope \"team\" must be \"project\" or \"global\""
+                        .to_owned(),
+                },
+                WidgetEntry::Refused {
+                    name: UNNAMED_WIDGET.to_owned(),
+                    reason: ManifestError::Malformed(
+                        serde_json::from_str::<serde_json::Value>("not json")
+                            .unwrap_err()
+                            .to_string()
+                    )
+                    .to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_widget_without_a_readable_name_is_unnamed() {
+        for name in [
+            serde_json::json!("  "),
+            serde_json::json!(3),
+            serde_json::Value::Null,
+        ] {
+            let mut source: serde_json::Value =
+                serde_json::from_str(&manifest_with("name", name.clone())).unwrap();
+            source["manifestVersion"] = 2.into();
+            let listed = list_widgets(&[&source.to_string()]);
+            assert!(
+                matches!(&listed[..], [WidgetEntry::Refused { name, .. }] if name == UNNAMED_WIDGET),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_listed_widget_serializes_with_its_status() {
+        let ready = WidgetEntry::Ready {
+            id: "probe-a".to_owned(),
+            name: "Widget probe A".to_owned(),
+            scope: WidgetScope::Project,
+        };
+        assert_eq!(
+            serde_json::to_value(ready).unwrap(),
+            serde_json::json!({
+                "status": "ready",
+                "id": "probe-a",
+                "name": "Widget probe A",
+                "scope": "project"
+            })
+        );
+        let refused = WidgetEntry::Refused {
+            name: UNNAMED_WIDGET.to_owned(),
+            reason: "the widget scope is missing".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_value(refused).unwrap(),
+            serde_json::json!({
+                "status": "refused",
+                "name": "Unnamed widget",
+                "reason": "the widget scope is missing"
+            })
+        );
+    }
+
+    #[test]
+    fn every_embedded_widget_is_listed_ready() {
+        let ids: Vec<String> = embedded_widget_list()
+            .into_iter()
+            .filter_map(|entry| match entry {
+                WidgetEntry::Ready { id, .. } => Some(id),
+                WidgetEntry::Refused { .. } => None,
+            })
+            .collect();
+        assert_eq!(ids, ["probe-a", "probe-b"]);
+    }
+
+    #[test]
     fn every_manifest_refusal_says_why_and_names_what_is_wrong() {
         let label =
             "1 to 63 lowercase letters, digits or hyphens, not starting or ending with a hyphen";
@@ -580,6 +814,14 @@ mod tests {
             (
                 ManifestError::BlankAuthor,
                 "the widget author must not be blank".to_owned(),
+            ),
+            (
+                ManifestError::MissingScope,
+                "the widget scope is missing".to_owned(),
+            ),
+            (
+                ManifestError::UnknownScope("team".to_owned()),
+                "the widget scope \"team\" must be \"project\" or \"global\"".to_owned(),
             ),
             (
                 ManifestError::EmptyCommandLine("build".to_owned()),
@@ -848,10 +1090,14 @@ mod tests {
         let lib = include_str!("lib.rs").replace("\r\n", "\n");
         assert!(lib.contains("#[cfg(debug_assertions)]\nmod widgets;"));
         assert!(lib.contains("#[cfg(debug_assertions)]\n            commands::widget_request,"));
+        assert!(lib.contains("#[cfg(debug_assertions)]\n            commands::widget_list,"));
         let commands = include_str!("commands.rs").replace("\r\n", "\n");
         assert!(
             commands
                 .contains("#[cfg(debug_assertions)]\n#[tauri::command]\npub fn widget_request(")
+        );
+        assert!(
+            commands.contains("#[cfg(debug_assertions)]\n#[tauri::command]\npub fn widget_list(")
         );
     }
 }

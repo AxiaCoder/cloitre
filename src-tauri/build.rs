@@ -29,6 +29,7 @@ fn main() {
             "keep_awake",
             "widget_request",
             "widget_recover",
+            "widget_list",
         ]),
     ))
     .expect("failed to run the Tauri build script");

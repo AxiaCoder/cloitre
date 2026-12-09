@@ -163,6 +163,8 @@ const panes = new Map<number, TabPane | ReplayPane>();
 let projects: readonly Project[] = [];
 /** The id of the selected project, if any. */
 let selectedId: number | undefined;
+/** Tells the widgets column which project is shown; set once the column is mounted, in development builds only. */
+let showWidgetProject: ((project: Project | undefined) => void) | undefined;
 /** How many project selections have started; the latest one is the only one that acts. */
 let selectionCount = 0;
 /** What the warning bar has to show. */
@@ -1461,6 +1463,7 @@ function renderProjects(): void {
     }),
   );
   renderTabs();
+  showWidgetProject?.(findProject(projects, selectedId));
 }
 
 /**
@@ -1846,9 +1849,17 @@ window.addEventListener(
 );
 
 if (import.meta.env.DEV) {
-  void import("./widget-frame").then(({ mountWidgetFrame }) => {
-    mountWidgetFrame(controls);
-  });
+  const work = terminals.parentElement;
+  const workspace = work?.parentElement;
+  if (work && workspace) {
+    void import("./widget-panel").then(({ mountWidgetPanel }) => {
+      const panel = mountWidgetPanel(workspace, work);
+      showWidgetProject = (project) => {
+        panel.showProject(project);
+      };
+      showWidgetProject(findProject(projects, selectedId));
+    });
+  }
 }
 
 const recordingControls = [

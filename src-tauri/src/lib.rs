@@ -225,6 +225,8 @@ pub fn run() {
             commands::widget_request,
             #[cfg(debug_assertions)]
             commands::widget_recover,
+            #[cfg(debug_assertions)]
+            commands::widget_list,
         ])
         .build(context)
         .expect("error while building the app")
@@ -444,6 +446,7 @@ mod tests {
             "allow-keep-awake",
             "allow-widget-request",
             "allow-widget-recover",
+            "allow-widget-list",
             "core:event:allow-listen",
             "core:event:allow-unlisten",
             "updater:allow-check",
