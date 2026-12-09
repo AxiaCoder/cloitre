@@ -1845,6 +1845,12 @@ window.addEventListener(
   { capture: true },
 );
 
+if (import.meta.env.DEV) {
+  void import("./widget-frame").then(({ mountWidgetFrame }) => {
+    mountWidgetFrame(controls);
+  });
+}
+
 const recordingControls = [
   markButton,
   recordingsSelect.closest("label") ?? recordingsSelect,

@@ -11,6 +11,8 @@ mod pty;
 mod recording;
 mod session;
 mod state;
+#[cfg(debug_assertions)]
+mod widget_frame;
 
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, DragDropEvent, Manager, RunEvent, Runtime, Window, WindowEvent};
@@ -127,7 +129,8 @@ const CHECKS_FOR_UPDATES: bool = !cfg!(debug_assertions);
 /// In a development build, sessions are recorded in its `recordings` folder,
 /// and their recordings closed whenever they are stopped; a release build
 /// records nothing and registers no `recording_*` command but `recording_enabled`.
-/// Only a release build registers the updater plugin (see [`CHECKS_FOR_UPDATES`]).
+/// Only a release build registers the updater plugin (see [`CHECKS_FOR_UPDATES`]),
+/// and only a development build the `widget` protocol of the test widget frame.
 /// Before anything else, DLLs loaded by bare name are limited to the
 /// executable's folder and `System32` (see [`restrict_dll_search`]).
 ///
@@ -145,6 +148,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init());
     if CHECKS_FOR_UPDATES {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    #[cfg(debug_assertions)]
+    {
+        builder = widget_frame::register(builder);
     }
     builder
         .manage(PtyRegistry::default())
@@ -484,6 +491,32 @@ mod tests {
         );
         assert!(updater["pubkey"].as_str().is_some_and(|key| !key.is_empty()));
         assert!(updater.get("dangerousInsecureTransportProtocol").is_none());
+    }
+
+    #[test]
+    fn release_csp_forbids_frames_and_dev_csp_allows_only_the_widget_protocol() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let security = &config["app"]["security"];
+        assert_eq!(security["csp"]["frame-src"], "'none'");
+        assert_eq!(
+            security["devCsp"]["frame-src"],
+            "http://widget.localhost widget:"
+        );
+        for policy in ["csp", "devCsp"] {
+            assert!(security[policy].get("child-src").is_none(), "{policy}");
+        }
+    }
+
+    #[test]
+    fn only_a_development_build_compiles_and_registers_the_widget_protocol() {
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
+        assert!(source.contains("#[cfg(debug_assertions)]\nmod widget_frame;"));
+        let call = concat!("widget_frame", "::register(builder);");
+        assert!(source.contains(&format!(
+            "#[cfg(debug_assertions)]\n    {{\n        builder = {call}\n    }}"
+        )));
+        assert_eq!(source.matches(call).count(), 1);
     }
 
     #[test]
