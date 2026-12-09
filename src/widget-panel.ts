@@ -8,6 +8,7 @@ import {
   EMPTY_COLUMN,
   entryOf,
   followList,
+  frameReloaded,
   MIN_TERMINAL_WIDTH,
   parseWidgetList,
   scopeLabel,
@@ -185,6 +186,12 @@ class WidgetPanel implements WidgetPanelHandle {
       },
       visibility: (hidden) => {
         this.update(setVisibility(this.column, id, hidden));
+      },
+      loading: () => {
+        const column = frameReloaded(this.column, id);
+        if (column !== this.column) {
+          this.update(column);
+        }
       },
     });
     this.frames.set(id, { frame, status: { kind: "starting" } });

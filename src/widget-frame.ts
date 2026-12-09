@@ -25,6 +25,12 @@ export interface FreezeWatchdog {
   /** Notes an `alive` message received now. Ignored before the first `hello` and while frozen. */
   alive: () => void;
   /**
+   * Starts counting the timeout again from now, without ending a freeze: the
+   * silence before now does not count. Ignored before the first `hello` and
+   * while frozen.
+   */
+  resume: () => void;
+  /**
    * Whether the frame is declared frozen by this call: true once per freeze, when
    * the timeout has run out since the last `hello` or `alive`; false until the
    * next `greeted`.
@@ -40,16 +46,18 @@ export interface FreezeWatchdog {
 export function freezeWatchdog(now: () => number, timeoutMs: number = FREEZE_TIMEOUT_MS): FreezeWatchdog {
   let lastSign: number | undefined;
   let frozen = false;
+  const restart = (): void => {
+    if (lastSign !== undefined && !frozen) {
+      lastSign = now();
+    }
+  };
   return {
     greeted: () => {
       lastSign = now();
       frozen = false;
     },
-    alive: () => {
-      if (lastSign !== undefined && !frozen) {
-        lastSign = now();
-      }
-    },
+    alive: restart,
+    resume: restart,
     check: () => {
       if (lastSign === undefined || frozen || now() - lastSign < timeoutMs) {
         return false;
@@ -163,6 +171,8 @@ export interface FrameEvents {
   status: (status: FrameStatus) => void;
   /** The widget asked for its icon to be hidden (`true`) or shown (`false`). */
   visibility: (hidden: boolean) => void;
+  /** A new page of the widget starts loading in place of the previous one, for any reason. */
+  loading: () => void;
 }
 
 /** The sandboxed frame of one widget, kept in place for as long as the widget is known. */
@@ -182,7 +192,10 @@ export interface WidgetFrame {
  * second port, and only the current port's messages are read. A frame silent
  * for {@link FREEZE_TIMEOUT_MS} is declared frozen: Rust terminates its renderer
  * process, then the frame is replaced by a new one; when Rust refuses, the
- * frame is left as it is and its status is `failed` with the refusal.
+ * frame is left as it is and its status is `failed` with the refusal. A
+ * {@link WidgetFrame.load} made while Rust recovers the widget wins: the
+ * recovery's outcome is then ignored. Nothing is checked while the app's
+ * document is hidden; the timeout counts again from when it is shown.
  */
 export function createWidgetFrame(widgetId: string, name: string, events: FrameEvents): WidgetFrame {
   const element = document.createElement("div");
@@ -194,12 +207,16 @@ export function createWidgetFrame(widgetId: string, name: string, events: FrameE
   let recovering = false;
   let running = false;
   let disposed = false;
+  let generation = 0;
+  let paused = false;
 
   /** Shows a new frame of the widget in place of the current one, and greets it on its first load. */
   function loadFrame(): void {
+    generation += 1;
     port?.close();
     port = undefined;
     running = false;
+    events.loading();
     events.status(recovering ? { kind: "recovering" } : { kind: "starting" });
     const next = document.createElement("iframe");
     next.setAttribute("sandbox", "allow-scripts");
@@ -252,21 +269,30 @@ export function createWidgetFrame(widgetId: string, name: string, events: FrameE
     port?.close();
     port = undefined;
     events.status({ kind: "recovering" });
+    const recovered = generation;
     try {
       await invoke("widget_recover", { widgetId });
     } catch (error: unknown) {
-      if (!disposed) {
+      if (!disposed && generation === recovered) {
         recovering = false;
         events.status({ kind: "failed", reason: error instanceof Error ? error.message : String(error) });
       }
       return;
     }
-    if (!disposed) {
+    if (!disposed && generation === recovered) {
       loadFrame();
     }
   }
 
   const timer = setInterval(() => {
+    if (document.visibilityState === "hidden") {
+      paused = true;
+      return;
+    }
+    if (paused) {
+      paused = false;
+      watchdog.resume();
+    }
     if (watchdog.check()) {
       void recover();
     }

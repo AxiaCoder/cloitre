@@ -208,6 +208,33 @@ describe("freezeWatchdog", () => {
     expect(watchdog.check()).toBe(true);
   });
 
+  it("counts the timeout again from a resume, whatever the silence before it", () => {
+    const { clock, watchdog } = greetedWatchdog();
+    clock.now = 300_000;
+    watchdog.resume();
+    clock.now = 300_000 + FREEZE_TIMEOUT_MS - 1;
+    expect(watchdog.check()).toBe(false);
+    clock.now = 300_000 + FREEZE_TIMEOUT_MS;
+    expect(watchdog.check()).toBe(true);
+  });
+
+  it("does not end a freeze on resume", () => {
+    const { clock, watchdog } = greetedWatchdog();
+    clock.now = FREEZE_TIMEOUT_MS;
+    expect(watchdog.check()).toBe(true);
+    watchdog.resume();
+    clock.now = 60_000;
+    expect(watchdog.check()).toBe(false);
+  });
+
+  it("watches nothing on a resume before the first hello", () => {
+    const clock = { now: 0 };
+    const watchdog = freezeWatchdog(() => clock.now);
+    watchdog.resume();
+    clock.now = 60_000;
+    expect(watchdog.check()).toBe(false);
+  });
+
   it("watches nothing before the first hello", () => {
     const clock = { now: 0 };
     const watchdog = freezeWatchdog(() => clock.now);

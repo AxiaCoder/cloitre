@@ -113,6 +113,15 @@ export function setVisibility(state: ColumnState, key: string, hidden: boolean):
 }
 
 /**
+ * The column once a new page of widget `key` starts loading in its frame: the
+ * icon is shown again, since a hidden state belongs to the page that asked for
+ * it. The same state is returned when the icon was not hidden.
+ */
+export function frameReloaded(state: ColumnState, key: string): ColumnState {
+  return state.hidden.has(key) ? setVisibility(state, key, false) : state;
+}
+
+/**
  * The column once the widget list `before` is replaced by `after`: the open
  * widget stays open when its key is still there, or moves to the first entry
  * of the same name (a refused widget that now starts); otherwise the panel

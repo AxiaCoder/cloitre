@@ -8,6 +8,7 @@ import {
   EMPTY_COLUMN,
   entryOf,
   followList,
+  frameReloaded,
   initialOf,
   MIN_PANEL_WIDTH,
   parseWidgetList,
@@ -121,6 +122,23 @@ describe("setVisibility", () => {
     const shown = setVisibility(setVisibility(EMPTY_COLUMN, "a", true), "a", false);
     expect([...shown.hidden]).toEqual([]);
     expect(shown.open).toBeUndefined();
+  });
+});
+
+describe("frameReloaded", () => {
+  it("shows the icon of a hidden widget again and keeps the others hidden", () => {
+    const hidden = setVisibility(setVisibility(EMPTY_COLUMN, "a", true), "b", true);
+    expect([...frameReloaded(hidden, "a").hidden]).toEqual(["b"]);
+  });
+
+  it("leaves the open widget as it is", () => {
+    const state = setVisibility(toggleWidget(EMPTY_COLUMN, "b"), "a", true);
+    expect(frameReloaded(state, "a").open).toBe("b");
+  });
+
+  it("returns the same state when the widget was not hidden", () => {
+    const state = setVisibility(EMPTY_COLUMN, "b", true);
+    expect(frameReloaded(state, "a")).toBe(state);
   });
 });
 
