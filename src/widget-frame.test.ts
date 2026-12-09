@@ -4,74 +4,15 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: vi.fn(), invoke: vi.fn() }));
 
-import type { Project } from "./projects";
 import {
   FREEZE_TIMEOUT_MS,
   freezeWatchdog,
   handleWidgetMessage,
-  parseProbeReport,
-  probeRows,
   readTheme,
   routeWidgetMessage,
-  selectedProjectPath,
   widgetUrl,
   type WidgetMessageHandlers,
 } from "./widget-frame";
-
-describe("parseProbeReport", () => {
-  it("returns the results of a probes report", () => {
-    const results = [
-      { name: "fetch", blocked: true, detail: "TypeError: Failed to fetch" },
-      { name: "localStorage", blocked: false, detail: "readable, 0 keys" },
-    ];
-    expect(parseProbeReport({ type: "probes", results })).toEqual(results);
-  });
-
-  it("accepts an empty report", () => {
-    expect(parseProbeReport({ type: "probes", results: [] })).toEqual([]);
-  });
-
-  it("ignores anything that is not a probes report", () => {
-    for (const data of [
-      null,
-      undefined,
-      "probes",
-      42,
-      [],
-      { type: "hello" },
-      { type: "probes" },
-      { type: "probes", results: "none" },
-    ]) {
-      expect(parseProbeReport(data)).toBeUndefined();
-    }
-  });
-
-  it("ignores a report with a malformed entry", () => {
-    for (const entry of [
-      null,
-      { name: "fetch", blocked: "yes", detail: "" },
-      { name: 1, blocked: true, detail: "" },
-      { name: "fetch", blocked: true },
-    ]) {
-      const results = [{ name: "ok", blocked: true, detail: "" }, entry];
-      expect(parseProbeReport({ type: "probes", results })).toBeUndefined();
-    }
-  });
-});
-
-describe("probeRows", () => {
-  it("marks a probe that was not blocked as a leak, in order", () => {
-    expect(
-      probeRows([
-        { name: "a", blocked: true, detail: "SecurityError: denied" },
-        { name: "b", blocked: false, detail: "status 200" },
-      ]),
-    ).toEqual([
-      { name: "a", verdict: "blocked", detail: "SecurityError: denied", leaked: false },
-      { name: "b", verdict: "LEAK", detail: "status 200", leaked: true },
-    ]);
-  });
-});
 
 describe("widgetUrl", () => {
   it("puts the widget id in the Windows host", () => {
@@ -103,35 +44,7 @@ describe("readTheme", () => {
   });
 });
 
-describe("selectedProjectPath", () => {
-  const project = (id: number, path: string): Project => ({
-    id,
-    name: `project-${String(id)}`,
-    path,
-    exists: true,
-    tabs: [],
-    activeTab: null,
-    color: null,
-    icon: null,
-  });
-
-  it("gives the folder of the selected project", () => {
-    const projects = [project(1, "/work/one"), project(2, "/work/two")];
-    expect(selectedProjectPath({ projects, warning: null, selected: 2 })).toBe("/work/two");
-  });
-
-  it("gives an empty string when no project is selected", () => {
-    expect(selectedProjectPath({ projects: [project(1, "/work/one")], warning: null, selected: null })).toBe("");
-    expect(selectedProjectPath({ projects: [], warning: null, selected: 3 })).toBe("");
-  });
-});
-
 describe("routeWidgetMessage", () => {
-  it("reads a probes report first", () => {
-    const results = [{ name: "fetch", blocked: true, detail: "TypeError" }];
-    expect(routeWidgetMessage({ type: "probes", results })).toEqual({ kind: "probes", results });
-  });
-
   it("routes run and open to a request", () => {
     expect(routeWidgetMessage({ type: "run", commandId: "echo" })).toEqual({ kind: "request", request: "run", id: "echo" });
     expect(routeWidgetMessage({ type: "open", linkId: "home", url: "https://example.com/a" })).toEqual({
@@ -173,16 +86,26 @@ describe("handleWidgetMessage", () => {
         // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Tauri rejects with the Rust error string
         return rejection === undefined ? Promise.resolve(null) : Promise.reject(rejection);
       },
-      probes: (results) => calls.push(["probes", results]),
       alive: () => calls.push(["alive"]),
+      visibility: (hidden) => calls.push(["visibility", hidden]),
     };
     return { handlers, calls };
   }
 
-  it("shows probes", async () => {
+  it("passes visibility on", async () => {
+    const { handlers, calls } = recorder();
+    await handleWidgetMessage({ type: "visibility", hidden: true }, handlers);
+    await handleWidgetMessage({ type: "visibility", hidden: false }, handlers);
+    expect(calls).toEqual([
+      ["visibility", true],
+      ["visibility", false],
+    ]);
+  });
+
+  it("refuses a probes report, which is outside the contract", async () => {
     const { handlers, calls } = recorder();
     await handleWidgetMessage({ type: "probes", results: [] }, handlers);
-    expect(calls).toEqual([["probes", []]]);
+    expect(calls).toEqual([["reply", { type: "refused", request: "unknown", reason: "unknown message type" }]]);
   });
 
   it("answers a refused message on the port", async () => {
@@ -315,10 +238,11 @@ describe("the widget frame panel", () => {
     expect(source).toMatch(/addEventListener\("load", \(\) => \{[\s\S]*?\}, \{ once: true \}\);/);
   });
 
-  it("is loaded by the app page in a development build only", () => {
+  it("is loaded by the app page in a development build only, through the widget panel", () => {
     const main = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
-    expect(main.match(/import\("\.\/widget-frame"\)/g)).toHaveLength(1);
-    expect(main).toMatch(/if \(import\.meta\.env\.DEV\) \{\s*void import\("\.\/widget-frame"\)/);
-    expect(main).not.toMatch(/^import .*widget-frame/m);
+    expect(main.match(/import\("\.\/widget-panel"\)/g)).toHaveLength(1);
+    expect(main).toMatch(/if \(import\.meta\.env\.DEV\) \{[^}]*?void import\("\.\/widget-panel"\)/);
+    expect(main).not.toMatch(/^import .*widget-(frame|panel|column)/m);
+    expect(main).not.toContain("./widget-frame");
   });
 });

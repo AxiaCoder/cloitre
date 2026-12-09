@@ -4,11 +4,14 @@ export const CONTRACT_VERSION = 1;
 /** Theme tokens given to a widget: CSS custom property name to value. */
 export type Theme = Readonly<Record<string, string>>;
 
-/** First message to a widget: the contract version, the project folder and the theme. */
+/**
+ * First message to a widget: the contract version, the project folder and the theme.
+ * A global widget gets no `projectPath` key; a project widget gets `""` when no project is selected.
+ */
 export interface HelloMessage {
   type: "hello";
   version: number;
-  projectPath: string;
+  projectPath?: string;
   theme: Theme;
 }
 
@@ -58,19 +61,32 @@ export interface AliveMessage {
   type: "alive";
 }
 
-/** Every message a widget may send to Cloître. */
-export type WidgetMessage = RunMessage | OpenMessage | AliveMessage;
+/** A widget says whether its panel should be hidden. */
+export interface VisibilityMessage {
+  type: "visibility";
+  hidden: boolean;
+}
 
-/** The string fields each widget message carries besides `type`, in the order they are checked. */
-const STRING_FIELDS: Readonly<Record<WidgetMessage["type"], readonly string[]>> = {
-  run: ["commandId"],
-  open: ["linkId", "url"],
+/** Every message a widget may send to Cloître. */
+export type WidgetMessage = RunMessage | OpenMessage | AliveMessage | VisibilityMessage;
+
+/** The type a widget message field must have. */
+type FieldType = "string" | "boolean";
+
+/** The fields each widget message carries besides `type`, with their type, in the order they are checked. */
+const FIELDS: Readonly<Record<WidgetMessage["type"], readonly (readonly [string, FieldType])[]>> = {
+  run: [["commandId", "string"]],
+  open: [
+    ["linkId", "string"],
+    ["url", "string"],
+  ],
   alive: [],
+  visibility: [["hidden", "boolean"]],
 };
 
 /** Whether `type` names a message a widget may send. */
 function isWidgetMessageType(type: unknown): type is WidgetMessage["type"] {
-  return type === "run" || type === "open" || type === "alive";
+  return type === "run" || type === "open" || type === "alive" || type === "visibility";
 }
 
 /**
@@ -89,14 +105,16 @@ export function parseWidgetMessage(data: unknown): WidgetMessage | RefusedMessag
   if (!isWidgetMessageType(type)) {
     return refused("unknown", "unknown message type");
   }
-  const expected = STRING_FIELDS[type];
-  const unexpected = Object.keys(fields).find((key) => key !== "type" && !expected.includes(key));
+  const expected = FIELDS[type];
+  const unexpected = Object.keys(fields).find(
+    (key) => key !== "type" && !expected.some(([field]) => field === key),
+  );
   if (unexpected !== undefined) {
     return refused(type, `unexpected field ${unexpected}`);
   }
-  const invalid = expected.find((field) => typeof fields[field] !== "string");
+  const invalid = expected.find(([field, fieldType]) => typeof fields[field] !== fieldType);
   if (invalid !== undefined) {
-    return refused(type, `missing or invalid field ${invalid}`);
+    return refused(type, `missing or invalid field ${invalid[0]}`);
   }
   const text = (field: string): string => fields[field] as string;
   switch (type) {
@@ -106,11 +124,19 @@ export function parseWidgetMessage(data: unknown): WidgetMessage | RefusedMessag
       return { type, linkId: text("linkId"), url: text("url") };
     case "alive":
       return { type };
+    case "visibility":
+      return { type, hidden: fields.hidden as boolean };
   }
 }
 
-/** Builds the first message to a widget, with the current contract version. */
-export function helloMessage(projectPath: string, theme: Theme): HelloMessage {
+/**
+ * Builds the first message to a widget, with the current contract version.
+ * `projectPath` is `undefined` for a global widget, whose message then has no `projectPath` key.
+ */
+export function helloMessage(projectPath: string | undefined, theme: Theme): HelloMessage {
+  if (projectPath === undefined) {
+    return { type: "hello", version: CONTRACT_VERSION, theme };
+  }
   return { type: "hello", version: CONTRACT_VERSION, projectPath, theme };
 }
 

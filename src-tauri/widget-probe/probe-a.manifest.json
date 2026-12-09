@@ -2,6 +2,7 @@
   "manifestVersion": 1,
   "id": "probe-a",
   "name": "Widget probe A",
+  "scope": "project",
   "author": "Cloître",
   "commands": {
     "echo": ["cmd", "/c", "echo", "hi"]

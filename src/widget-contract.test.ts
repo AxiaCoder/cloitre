@@ -20,6 +20,20 @@ describe("parseWidgetMessage", () => {
     expect(parseWidgetMessage({ type: "alive" })).toEqual({ type: "alive" });
   });
 
+  it("accepts a visibility message", () => {
+    expect(parseWidgetMessage({ type: "visibility", hidden: true })).toEqual({ type: "visibility", hidden: true });
+    expect(parseWidgetMessage({ type: "visibility", hidden: false })).toEqual({ type: "visibility", hidden: false });
+  });
+
+  it("refuses a visibility message whose hidden is missing or not a boolean", () => {
+    expect(parseWidgetMessage({ type: "visibility" })).toEqual(refused("visibility", "missing or invalid field hidden"));
+    for (const hidden of ["true", 1, null]) {
+      expect(parseWidgetMessage({ type: "visibility", hidden })).toEqual(
+        refused("visibility", "missing or invalid field hidden"),
+      );
+    }
+  });
+
   it("refuses a message of unknown type", () => {
     for (const data of [{ type: "exec", command: "rm" }, { type: "refused" }, { type: "toString" }, {}]) {
       expect(parseWidgetMessage(data)).toEqual(refused("unknown", "unknown message type"));
@@ -62,6 +76,17 @@ describe("parseWidgetMessage", () => {
     expect(parseWidgetMessage({ type: "run", commandId: "build", url: "https://example.com/" })).toEqual(
       refused("run", "unexpected field url"),
     );
+    expect(parseWidgetMessage({ type: "visibility", hidden: true, height: 0 })).toEqual(
+      refused("visibility", "unexpected field height"),
+    );
+  });
+
+  it("give a global widget a hello without a projectPath key", () => {
+    const theme = { "--background": "#000000" };
+    const hello = helloMessage(undefined, theme);
+    expect("projectPath" in hello).toBe(false);
+    expect(hello).toEqual({ type: "hello", version: CONTRACT_VERSION, theme });
+    expect("projectPath" in helloMessage("/work/sample", theme)).toBe(true);
   });
 });
 
@@ -74,6 +99,7 @@ describe("outgoing messages", () => {
       projectPath: "/work/sample",
       theme,
     });
+    expect(helloMessage("", theme)).toEqual({ type: "hello", version: CONTRACT_VERSION, projectPath: "", theme });
     expect(themeMessage(theme)).toEqual({ type: "theme", theme });
     expect(resultMessage("build", 0, "done", "")).toEqual({
       type: "result",
@@ -82,5 +108,13 @@ describe("outgoing messages", () => {
       stdout: "done",
       stderr: "",
     });
+  });
+
+  it("give a global widget a hello without a projectPath key", () => {
+    const theme = { "--background": "#000000" };
+    const hello = helloMessage(undefined, theme);
+    expect("projectPath" in hello).toBe(false);
+    expect(hello).toEqual({ type: "hello", version: CONTRACT_VERSION, theme });
+    expect("projectPath" in helloMessage("/work/sample", theme)).toBe(true);
   });
 });

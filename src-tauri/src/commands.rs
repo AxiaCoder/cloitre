@@ -206,6 +206,15 @@ pub fn widget_request(
     )
 }
 
+/// Lists the known widgets in the order of their embedded manifests: each one
+/// ready with its id, name and scope, or refused with a readable name and the
+/// reason its manifest is refused.
+#[cfg(debug_assertions)]
+#[tauri::command]
+pub fn widget_list() -> Vec<crate::widgets::WidgetEntry> {
+    crate::widgets::embedded_widget_list()
+}
+
 /// Terminates the renderer process that runs widget `widget_id` alone, so that
 /// the webview can load the widget again in a new process.
 ///
