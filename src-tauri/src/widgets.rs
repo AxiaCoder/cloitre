@@ -756,6 +756,71 @@ mod tests {
     }
 
     #[test]
+    fn a_backslash_is_read_as_a_slash_before_the_prefix_is_compared() {
+        assert_eq!(
+            open(
+                "https://github.com/org/",
+                Some("https://github.com\\org\\repo")
+            ),
+            AppError::WidgetRequestNotAvailable
+        );
+        for url in [
+            "https://github.com/org\\..\\other/",
+            "https://github.com/org/..\\other/",
+        ] {
+            assert_eq!(
+                open("https://github.com/org/", Some(url)),
+                AppError::AddressOutsideLink("code".to_owned()),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_encoded_slash_outside_the_path_does_not_refuse_the_address() {
+        for url in [
+            "https://github.com/org/repo?next=%2Fother",
+            "https://github.com/org/repo#%5Cother",
+        ] {
+            assert_eq!(
+                open("https://github.com/org/", Some(url)),
+                AppError::WidgetRequestNotAvailable,
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_link_on_the_root_path_allows_every_path_of_its_host_only() {
+        for url in ["https://example.com/", "https://example.com/any/path"] {
+            assert_eq!(
+                open("https://example.com", Some(url)),
+                AppError::WidgetRequestNotAvailable,
+                "{url}"
+            );
+        }
+        assert_eq!(
+            open("https://example.com", Some("https://other.example.com/")),
+            AppError::AddressOutsideLink("code".to_owned())
+        );
+    }
+
+    #[test]
+    fn running_a_declared_command_ignores_an_address() {
+        assert_eq!(
+            check_request(
+                &[probe()],
+                "probe-a",
+                RequestKind::Run,
+                "echo",
+                Some("https://evil.example/")
+            )
+            .unwrap_err(),
+            AppError::WidgetRequestNotAvailable
+        );
+    }
+
+    #[test]
     fn the_request_kind_is_read_from_its_lowercase_name() {
         let kinds: Vec<RequestKind> = serde_json::from_str(r#"["run", "open"]"#).unwrap();
         assert_eq!(kinds, [RequestKind::Run, RequestKind::Open]);
