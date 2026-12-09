@@ -122,8 +122,11 @@ function frameColumn(variant: FrameVariant): HTMLElement {
   return column;
 }
 
-/** Opens the panel over the page: both frame variants side by side, and a button that closes it. */
+/** Opens the panel over the page: both frame variants side by side, and a button that closes it. Does nothing while it is open. */
 function openPanel(): void {
+  if (document.querySelector('[aria-label="Widget test"]') !== null) {
+    return;
+  }
   const panel = document.createElement("div");
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", "Widget test");
