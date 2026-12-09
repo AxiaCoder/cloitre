@@ -12,7 +12,7 @@ import {
 /** The CSS custom properties of `:root` given to a widget as its theme. */
 export const THEME_TOKENS = ["--ink-1", "--text", "--line", "--crit", "--font-mono"] as const;
 
-/** How long a widget may stay silent after its `hello` or its last `alive`, in milliseconds, before it is declared frozen. */
+/** How long a widget may stay silent after its frame starts loading, its `hello` or its last `alive`, in milliseconds, before it is declared frozen. */
 export const FREEZE_TIMEOUT_MS = 5000;
 
 /** How often the panel checks whether a widget is frozen, in milliseconds. */
@@ -20,19 +20,19 @@ const FREEZE_CHECK_INTERVAL_MS = 1000;
 
 /** Watches the `alive` messages of one widget frame. */
 export interface FreezeWatchdog {
-  /** Starts watching from now: the frame has just been greeted with `hello`. Ends a freeze. */
+  /** Starts watching from now: a frame has just started loading, or has just been greeted with `hello`. Ends a freeze. */
   greeted: () => void;
-  /** Notes an `alive` message received now. Ignored before the first `hello` and while frozen. */
+  /** Notes an `alive` message received now. Ignored before the first `greeted` and while frozen. */
   alive: () => void;
   /**
    * Starts counting the timeout again from now, without ending a freeze: the
-   * silence before now does not count. Ignored before the first `hello` and
+   * silence before now does not count. Ignored before the first `greeted` and
    * while frozen.
    */
   resume: () => void;
   /**
    * Whether the frame is declared frozen by this call: true once per freeze, when
-   * the timeout has run out since the last `hello` or `alive`; false until the
+   * the timeout has run out since the last `greeted` or `alive`; false until the
    * next `greeted`.
    */
   check: () => boolean;
@@ -190,7 +190,8 @@ export interface WidgetFrame {
  * empty until {@link WidgetFrame.load}. Each frame is greeted with `hello` and a
  * new port on its first load only, so a frame that navigates itself gets no
  * second port, and only the current port's messages are read. A frame silent
- * for {@link FREEZE_TIMEOUT_MS} is declared frozen: Rust terminates its renderer
+ * for {@link FREEZE_TIMEOUT_MS}, counted from the start of its load, even one
+ * that never finishes loading, is declared frozen: Rust terminates its renderer
  * process, then the frame is replaced by a new one; when Rust refuses, the
  * frame is left as it is and its status is `failed` with the refusal. A
  * {@link WidgetFrame.load} made while Rust recovers the widget wins: the
@@ -217,6 +218,7 @@ export function createWidgetFrame(widgetId: string, name: string, events: FrameE
     port = undefined;
     running = false;
     events.loading();
+    watchdog.greeted();
     events.status(recovering ? { kind: "recovering" } : { kind: "starting" });
     const next = document.createElement("iframe");
     next.setAttribute("sandbox", "allow-scripts");
