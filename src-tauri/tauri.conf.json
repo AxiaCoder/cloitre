@@ -40,7 +40,7 @@
         "object-src": "'none'",
         "base-uri": "'none'",
         "form-action": "'none'",
-        "frame-src": "http://widget.localhost widget:"
+        "frame-src": "http://widget.probe-a.localhost http://widget.probe-b.localhost widget:"
       },
       "dangerousDisableAssetCspModification": ["style-src"]
     }

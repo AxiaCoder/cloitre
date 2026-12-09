@@ -27,6 +27,8 @@ fn main() {
             "tab_set_title",
             "clipboard_file_paths",
             "keep_awake",
+            "widget_request",
+            "widget_recover",
         ]),
     ))
     .expect("failed to run the Tauri build script");

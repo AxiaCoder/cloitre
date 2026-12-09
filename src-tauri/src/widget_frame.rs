@@ -1,28 +1,19 @@
-//! The `widget` protocol of development builds: serves the test widget of
-//! `widget-probe/` from a closed list of files embedded in the binary. A
-//! release build does not compile this module.
+//! The `widget` protocol of development builds: serves each known widget under
+//! its own host, from a closed list of files embedded in the binary. A release
+//! build does not compile this module.
 
 use tauri::http::{Response, StatusCode, header};
 
-/// The name of the URI scheme the widget frame is served from.
+use crate::widgets;
+
+/// The name of the URI scheme the widget frames are served from.
 pub const SCHEME: &str = "widget";
 
-/// The `Content-Security-Policy` sent with every file unless the query asks
-/// for `csp=off`. `widget:` matches the scheme on macOS and Linux,
-/// `http://widget.localhost` the address the scheme takes on Windows; the
-/// ancestors are the app page in `pnpm tauri dev`, then a built app's page on
-/// Windows and on macOS.
-pub const CSP: &str = "default-src 'none'; \
-script-src widget: http://widget.localhost; \
-style-src widget: http://widget.localhost; \
-connect-src 'none'; \
-img-src data:; \
-frame-ancestors http://localhost:1420 http://tauri.localhost tauri://localhost; \
-base-uri 'none'; \
-form-action 'none'";
+/// A served file: its path without the leading `/`, its content type and its content.
+type File = (&'static str, &'static str, &'static str);
 
-/// The files served, by path without the leading `/`, with their content type.
-const FILES: &[(&str, &str, &str)] = &[
+/// The files of the test widget of `widget-probe/`.
+const PROBE_FILES: &[File] = &[
     (
         "index.html",
         "text/html; charset=utf-8",
@@ -35,35 +26,79 @@ const FILES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Answers a request for `path` (the URI path, leading `/` included) with
-/// query `query` (without the `?`).
+/// The files served for each widget id. Only an id that is also a known
+/// widget is served.
+const WIDGET_FILES: &[(&str, &[File])] = &[("probe-a", PROBE_FILES), ("probe-b", PROBE_FILES)];
+
+/// The host suffix every widget host ends with, after the widget id.
+const HOST_SUFFIX: &str = ".localhost";
+
+/// The `Content-Security-Policy` of an answer for widget `widget_id`, or for
+/// a host that names no known widget when `None`.
 ///
-/// Only the paths of [`FILES`] are served; any other path, `..` included,
-/// gets a `404` with an empty body. Nothing is read from the disk. Every
-/// answer carries `X-Content-Type-Options: nosniff`, and [`CSP`] unless a
-/// `&`-separated pair of the query is exactly `csp=off`.
-pub fn respond(path: &str, query: Option<&str>) -> Response<Vec<u8>> {
-    let csp_off = query.is_some_and(|q| q.split('&').any(|pair| pair == "csp=off"));
-    let mut builder = Response::builder().header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
-    if !csp_off {
-        builder = builder.header(header::CONTENT_SECURITY_POLICY, CSP);
-    }
+/// Scripts and styles may come from the widget's own host only: its Windows
+/// address `http://widget.<id>.localhost` and its macOS address
+/// `widget://<id>.localhost`. Without a widget, no script nor style source is
+/// allowed: `default-src 'none'` refuses them. The ancestors are the app page
+/// in `pnpm tauri dev`, then a built app's page on Windows and on macOS.
+pub fn csp(widget_id: Option<&str>) -> String {
+    let sources = widget_id.map_or_else(String::new, |id| {
+        let own = format!("http://widget.{id}.localhost {SCHEME}://{id}.localhost");
+        format!("script-src {own}; style-src {own}; ")
+    });
+    format!(
+        "default-src 'none'; {sources}connect-src 'none'; img-src data:; \
+frame-ancestors http://localhost:1420 http://tauri.localhost tauri://localhost; \
+base-uri 'none'; form-action 'none'"
+    )
+}
+
+/// The id of the known widget that `host` names, `<id>.localhost`, with the
+/// files it serves; `None` for no host, a host without id, or an id that is
+/// not a known widget with files.
+fn widget_of_host(host: Option<&str>) -> Option<(&'static str, &'static [File])> {
+    let id = host?.strip_suffix(HOST_SUFFIX)?;
+    let (id, files) = WIDGET_FILES.iter().find(|(known, _)| *known == id)?;
+    widgets::known_widgets()
+        .iter()
+        .any(|widget| widget.id == *id)
+        .then_some((*id, *files))
+}
+
+/// Answers a request for `path` (the URI path, leading `/` included) on
+/// `host` (the URI host, `<id>.localhost` on Windows as on macOS).
+///
+/// Only the files of the widget the host names are served; another path,
+/// `..` included, an unknown host or no host gets a `404` with an empty body.
+/// Nothing is read from the disk. Every answer carries
+/// `X-Content-Type-Options: nosniff` and the [`csp`] of its widget, or the
+/// one without script nor style source when the host names no known widget.
+/// The query is never read.
+pub fn respond(host: Option<&str>, path: &str) -> Response<Vec<u8>> {
+    let widget = widget_of_host(host);
+    let builder = Response::builder()
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(
+            header::CONTENT_SECURITY_POLICY,
+            csp(widget.map(|(id, _)| id)),
+        );
     let name = path.strip_prefix('/').unwrap_or(path);
-    let response = match FILES.iter().find(|(file, _, _)| *file == name) {
+    let file = widget.and_then(|(_, files)| files.iter().find(|(file, _, _)| *file == name));
+    let response = match file {
         Some((_, content_type, body)) => builder
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, *content_type)
             .body(body.as_bytes().to_vec()),
         None => builder.status(StatusCode::NOT_FOUND).body(Vec::new()),
     };
-    response.expect("a response built from constant headers is valid")
+    response.expect("a response built from valid headers is valid")
 }
 
 /// Registers the `widget` protocol on `builder`, answering each request with
 /// [`respond`]. Only a development build compiles this module.
 pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder.register_uri_scheme_protocol(SCHEME, |_ctx, request| {
-        respond(request.uri().path(), request.uri().query())
+        respond(request.uri().host(), request.uri().path())
     })
 }
 
@@ -76,95 +111,122 @@ mod tests {
         response.headers().get(name).map(|v| v.to_str().unwrap())
     }
 
-    #[test]
-    fn serves_the_page_with_its_type_the_exact_csp_and_nosniff() {
-        let response = respond("/index.html", None);
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            header_of(&response, header::CONTENT_TYPE),
-            Some("text/html; charset=utf-8")
-        );
-        assert_eq!(
-            header_of(&response, header::CONTENT_SECURITY_POLICY),
-            Some(
-                "default-src 'none'; script-src widget: http://widget.localhost; \
-style-src widget: http://widget.localhost; connect-src 'none'; img-src data:; \
+    /// The CSP expected for widget `id`, written out in full.
+    fn expected_csp(id: &str) -> String {
+        format!(
+            "default-src 'none'; script-src http://widget.{id}.localhost widget://{id}.localhost; \
+style-src http://widget.{id}.localhost widget://{id}.localhost; connect-src 'none'; img-src data:; \
 frame-ancestors http://localhost:1420 http://tauri.localhost tauri://localhost; \
 base-uri 'none'; form-action 'none'"
-            )
-        );
-        assert_eq!(
-            header_of(&response, header::X_CONTENT_TYPE_OPTIONS),
-            Some("nosniff")
-        );
-        assert_eq!(
-            response.body(),
-            include_str!("../widget-probe/index.html").as_bytes()
-        );
+        )
+    }
+
+    /// The CSP expected for a host that names no known widget, written out in full.
+    const NO_WIDGET_CSP: &str = "default-src 'none'; connect-src 'none'; img-src data:; \
+frame-ancestors http://localhost:1420 http://tauri.localhost tauri://localhost; \
+base-uri 'none'; form-action 'none'";
+
+    #[test]
+    fn serves_each_widget_page_with_its_own_csp_and_nosniff() {
+        for id in ["probe-a", "probe-b"] {
+            let response = respond(Some(&format!("{id}.localhost")), "/index.html");
+            assert_eq!(response.status(), StatusCode::OK, "{id}");
+            assert_eq!(
+                header_of(&response, header::CONTENT_TYPE),
+                Some("text/html; charset=utf-8")
+            );
+            assert_eq!(
+                header_of(&response, header::CONTENT_SECURITY_POLICY),
+                Some(expected_csp(id).as_str())
+            );
+            assert_eq!(
+                header_of(&response, header::X_CONTENT_TYPE_OPTIONS),
+                Some("nosniff")
+            );
+            assert_eq!(
+                response.body(),
+                include_str!("../widget-probe/index.html").as_bytes()
+            );
+        }
     }
 
     #[test]
     fn serves_the_script_as_javascript() {
-        let response = respond("/probe.js", Some("x=1"));
+        let response = respond(Some("probe-b.localhost"), "/probe.js");
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             header_of(&response, header::CONTENT_TYPE),
             Some("text/javascript; charset=utf-8")
         );
         assert_eq!(
-            header_of(&response, header::CONTENT_SECURITY_POLICY),
-            Some(CSP)
-        );
-    }
-
-    #[test]
-    fn csp_off_serves_the_same_file_without_csp_but_with_nosniff() {
-        let response = respond("/index.html", Some("a=b&csp=off"));
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(header_of(&response, header::CONTENT_SECURITY_POLICY), None);
-        assert_eq!(
-            header_of(&response, header::X_CONTENT_TYPE_OPTIONS),
-            Some("nosniff")
-        );
-        assert_eq!(response.body(), respond("/index.html", None).body());
-    }
-
-    #[test]
-    fn serves_exactly_the_two_probe_files() {
-        let names: Vec<&str> = FILES.iter().map(|(name, _, _)| *name).collect();
-        assert_eq!(names, ["index.html", "probe.js"]);
-        assert_eq!(
-            respond("/probe.js", None).body(),
+            response.body(),
             include_str!("../widget-probe/probe.js").as_bytes()
         );
     }
 
     #[test]
-    fn a_query_close_to_csp_off_keeps_the_csp() {
-        for query in [
-            "csp=offx",
-            "xcsp=off",
-            "csp=OFF",
-            "CSP=OFF",
-            "csp",
-            "",
-            "csp=of",
-            "csp=off=1",
-            "csp%3Doff",
-            "csp= off",
-            "csp=off;x=1",
-        ] {
-            let response = respond("/index.html", Some(query));
-            assert_eq!(
-                header_of(&response, header::CONTENT_SECURITY_POLICY),
-                Some(CSP),
-                "{query}"
+    fn a_widget_csp_does_not_allow_another_widget() {
+        let csp_a = csp(Some("probe-a"));
+        assert!(!csp_a.contains("probe-b"));
+        for source in csp_a
+            .split([' ', ';'])
+            .filter(|token| token.contains("widget"))
+        {
+            assert!(
+                source.contains(".probe-a.localhost") || source.contains("//probe-a.localhost"),
+                "{source}"
             );
         }
     }
 
     #[test]
-    fn unknown_paths_get_an_empty_404() {
+    fn every_served_widget_is_a_known_widget_and_every_known_widget_is_served() {
+        let mut served: Vec<&str> = WIDGET_FILES.iter().map(|(id, _)| *id).collect();
+        served.sort_unstable();
+        let known = widgets::known_widgets();
+        let mut known: Vec<&str> = known.iter().map(|widget| widget.id.as_str()).collect();
+        known.sort_unstable();
+        assert_eq!(served, known);
+        let names: Vec<&str> = PROBE_FILES.iter().map(|(name, _, _)| *name).collect();
+        assert_eq!(names, ["index.html", "probe.js"]);
+    }
+
+    #[test]
+    fn an_unknown_host_or_no_host_gets_an_empty_404_with_the_csp_without_sources() {
+        for host in [
+            None,
+            Some(""),
+            Some("localhost"),
+            Some(".localhost"),
+            Some("probe.localhost"),
+            Some("probe-c.localhost"),
+            Some("PROBE-A.localhost"),
+            Some("probe-a"),
+            Some("probe-a.localhost.example.com"),
+            Some("widget.probe-a.localhost"),
+            Some("x.probe-a.localhost"),
+            Some("probe-a.localhost."),
+            Some("widget.localhost"),
+            Some("ipc.localhost"),
+        ] {
+            let response = respond(host, "/index.html");
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{host:?}");
+            assert!(response.body().is_empty(), "{host:?}");
+            assert_eq!(
+                header_of(&response, header::CONTENT_SECURITY_POLICY),
+                Some(NO_WIDGET_CSP),
+                "{host:?}"
+            );
+            assert_eq!(
+                header_of(&response, header::X_CONTENT_TYPE_OPTIONS),
+                Some("nosniff"),
+                "{host:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_paths_get_an_empty_404_with_the_widget_csp() {
         for path in [
             "/",
             "",
@@ -182,14 +244,15 @@ base-uri 'none'; form-action 'none'"
             "/index.html ",
             "\\index.html",
             "/src/lib.rs",
+            "/manifest.json",
             "/../src-tauri/widget-probe/index.html",
         ] {
-            let response = respond(path, None);
+            let response = respond(Some("probe-a.localhost"), path);
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
             assert!(response.body().is_empty(), "{path}");
             assert_eq!(
                 header_of(&response, header::CONTENT_SECURITY_POLICY),
-                Some(CSP),
+                Some(expected_csp("probe-a").as_str()),
                 "{path}"
             );
             assert_eq!(
@@ -198,5 +261,49 @@ base-uri 'none'; form-action 'none'"
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn no_answer_is_without_csp_and_nosniff() {
+        let hosts = [
+            None,
+            Some("probe-a.localhost"),
+            Some("probe-b.localhost"),
+            Some("other.localhost"),
+        ];
+        let paths = [
+            "/index.html",
+            "/probe.js",
+            "/",
+            "/missing",
+            "/index.html?csp=off",
+        ];
+        for host in hosts {
+            for path in paths {
+                let response = respond(host, path);
+                assert!(
+                    header_of(&response, header::CONTENT_SECURITY_POLICY)
+                        .is_some_and(|policy| policy.starts_with("default-src 'none'; ")),
+                    "{host:?} {path}"
+                );
+                assert_eq!(
+                    header_of(&response, header::X_CONTENT_TYPE_OPTIONS),
+                    Some("nosniff"),
+                    "{host:?} {path}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_query_cannot_remove_the_csp() {
+        let source = include_str!("widget_frame.rs");
+        let register_body = source
+            .split("pub fn register")
+            .nth(1)
+            .and_then(|rest| rest.split("#[cfg(test)]").next())
+            .unwrap();
+        assert!(!register_body.contains("query"));
+        assert!(!source.contains(concat!("csp", "=off\")")));
     }
 }

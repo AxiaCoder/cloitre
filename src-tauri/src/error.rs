@@ -62,6 +62,40 @@ pub enum AppError {
     UnknownMarker(String),
     /// A tab title is too long or holds a control character.
     InvalidTabTitle,
+    /// No known widget has this id.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    UnknownWidget(String),
+    /// The widget's manifest declares no command with this id.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    UndeclaredCommand(String),
+    /// The widget's manifest declares no link with this id.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    UndeclaredLink(String),
+    /// The address to open is missing, or is not under the declared link with this id.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    AddressOutsideLink(String),
+    /// The widget request is declared, but running commands and opening links do not exist yet.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    WidgetRequestNotAvailable,
+    /// No renderer process runs the frames of the widget with this id.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    NoWidgetProcess(String),
+    /// Several renderer processes run only frames of the widget with this id.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    AmbiguousWidgetProcess(String),
+    /// A renderer process runs a frame of the widget with this id and a frame of another host.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    SharedWidgetProcess(String),
+    /// The renderer process of the widget is Cloître's own process.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    WidgetProcessIsCloitre,
+    /// Recovering a widget is implemented on Windows only.
+    #[cfg_attr(any(not(debug_assertions), windows), allow(dead_code))]
+    WidgetRecoveryNotSupported,
+    /// The processes could not be listed or the widget's process could not be terminated;
+    /// carries the reason.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    WidgetRecoveryFailed(String),
 }
 
 impl fmt::Display for AppError {
@@ -122,6 +156,28 @@ impl fmt::Display for AppError {
                 "the tab title must be at most {} characters, without control characters",
                 crate::projects::MAX_TAB_TITLE
             ),
+            Self::UnknownWidget(id) => write!(f, "no widget with id {id:?}"),
+            Self::UndeclaredCommand(id) => write!(f, "the widget declares no command {id:?}"),
+            Self::UndeclaredLink(id) => write!(f, "the widget declares no link {id:?}"),
+            Self::AddressOutsideLink(id) => write!(f, "the address is outside the link {id:?}"),
+            Self::WidgetRequestNotAvailable => write!(f, "not available yet"),
+            Self::NoWidgetProcess(id) => {
+                write!(f, "no renderer process runs the widget {id:?}")
+            }
+            Self::AmbiguousWidgetProcess(id) => {
+                write!(f, "several renderer processes run the widget {id:?}")
+            }
+            Self::SharedWidgetProcess(id) => write!(
+                f,
+                "the renderer process of the widget {id:?} also runs another page"
+            ),
+            Self::WidgetProcessIsCloitre => {
+                write!(f, "the renderer process of the widget is Cloître itself")
+            }
+            Self::WidgetRecoveryNotSupported => write!(f, "not supported on this platform"),
+            Self::WidgetRecoveryFailed(reason) => {
+                write!(f, "the widget could not be recovered: {reason}")
+            }
         }
     }
 }

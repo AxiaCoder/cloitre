@@ -13,6 +13,10 @@ mod session;
 mod state;
 #[cfg(debug_assertions)]
 mod widget_frame;
+#[cfg(debug_assertions)]
+mod widget_recovery;
+#[cfg(debug_assertions)]
+mod widgets;
 
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, DragDropEvent, Manager, RunEvent, Runtime, Window, WindowEvent};
@@ -216,7 +220,11 @@ pub fn run() {
             commands::tab_activate,
             commands::tab_set_title,
             commands::clipboard_file_paths,
-            commands::keep_awake
+            commands::keep_awake,
+            #[cfg(debug_assertions)]
+            commands::widget_request,
+            #[cfg(debug_assertions)]
+            commands::widget_recover,
         ])
         .build(context)
         .expect("error while building the app")
@@ -434,6 +442,8 @@ mod tests {
             "allow-tab-set-title",
             "allow-clipboard-file-paths",
             "allow-keep-awake",
+            "allow-widget-request",
+            "allow-widget-recover",
             "core:event:allow-listen",
             "core:event:allow-unlisten",
             "updater:allow-check",
@@ -501,11 +511,29 @@ mod tests {
         assert_eq!(security["csp"]["frame-src"], "'none'");
         assert_eq!(
             security["devCsp"]["frame-src"],
-            "http://widget.localhost widget:"
+            "http://widget.probe-a.localhost http://widget.probe-b.localhost widget:"
         );
         for policy in ["csp", "devCsp"] {
             assert!(security[policy].get("child-src").is_none(), "{policy}");
         }
+    }
+
+    #[test]
+    fn dev_csp_frames_exactly_the_hosts_of_the_known_widgets() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let frame_src = config["app"]["security"]["devCsp"]["frame-src"]
+            .as_str()
+            .expect("devCsp has a frame-src");
+        let mut sources: Vec<&str> = frame_src.split_whitespace().collect();
+        sources.sort_unstable();
+        let mut expected: Vec<String> = widgets::known_widgets()
+            .iter()
+            .map(|widget| format!("http://widget.{}.localhost", widget.id))
+            .chain(std::iter::once("widget:".to_owned()))
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(sources, expected);
     }
 
     #[test]

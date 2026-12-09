@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-widget-recover"
+description = "Enables the widget_recover command without any pre-configured scope."
+commands.allow = ["widget_recover"]
+
+[[permission]]
+identifier = "deny-widget-recover"
+description = "Denies the widget_recover command without any pre-configured scope."
+commands.deny = ["widget_recover"]

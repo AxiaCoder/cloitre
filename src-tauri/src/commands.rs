@@ -180,6 +180,45 @@ pub fn recording_mark(recordings: State<'_, RecordingRegistry>, id: u32) -> Resu
     recordings.mark(id)
 }
 
+/// Checks a request of widget `widget_id` to run the command `id`, or to open
+/// address `url` under the link `id`, against the manifests of the known
+/// widgets. `url` is required for `open` and ignored for `run`. Nothing is run
+/// nor opened.
+///
+/// # Errors
+/// Always: the widget is unknown, the command or link is not declared in its
+/// manifest, the address is missing or outside the link, or the request is
+/// declared but not available yet.
+#[cfg(debug_assertions)]
+#[tauri::command]
+pub fn widget_request(
+    widget_id: String,
+    kind: crate::widgets::RequestKind,
+    id: String,
+    url: Option<String>,
+) -> Result<(), AppError> {
+    crate::widgets::check_request(
+        &crate::widgets::known_widgets(),
+        &widget_id,
+        kind,
+        &id,
+        url.as_deref(),
+    )
+}
+
+/// Terminates the renderer process that runs widget `widget_id` alone, so that
+/// the webview can load the widget again in a new process.
+///
+/// # Errors
+/// An unknown widget id; no renderer process, several, one that also runs
+/// another page, or Cloître's own process; a platform other than Windows; the
+/// processes could not be listed or the chosen one could not be terminated.
+#[cfg(debug_assertions)]
+#[tauri::command(async)]
+pub fn widget_recover(webview: tauri::Webview, widget_id: String) -> Result<(), AppError> {
+    crate::widget_recovery::recover(&webview, &widget_id)
+}
+
 /// Returns the file name of the recording of session `id`, or `None` when the
 /// session is not being recorded.
 #[cfg(debug_assertions)]

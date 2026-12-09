@@ -1,0 +1,857 @@
+//! Widget manifests and the check of what a widget asks Cloître to do.
+//!
+//! Compiled into development builds only. The known widgets are the manifests
+//! embedded in the binary: nothing is read from the disk.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::Deserialize;
+
+use crate::error::AppError;
+
+/// The only manifest version this build reads.
+pub const MANIFEST_VERSION: u64 = 1;
+
+/// The manifests of the known widgets, embedded in the binary.
+const EMBEDDED_MANIFESTS: &[&str] = &[
+    include_str!("../widget-probe/probe-a.manifest.json"),
+    include_str!("../widget-probe/probe-b.manifest.json"),
+];
+
+/// A widget manifest as written in its `manifest.json`, before validation.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RawManifest {
+    manifest_version: u64,
+    id: String,
+    name: String,
+    author: String,
+    #[serde(default)]
+    commands: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    links: BTreeMap<String, String>,
+}
+
+/// A validated widget manifest: what a widget is and the only commands and
+/// links it may ask for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Manifest {
+    /// Widget id: a DNS label (lowercase letters, digits, inner hyphens, 1 to 63 characters).
+    pub id: String,
+    /// Name shown to the user, never blank.
+    pub name: String,
+    /// Author shown to the user, never blank.
+    pub author: String,
+    /// Declared command lines by command id: the program first, then its arguments, none empty.
+    pub commands: BTreeMap<String, Vec<String>>,
+    /// Declared address prefixes by link id: `https://`, a host, an optional port and a
+    /// path ending with `/` and holding no encoded slash or backslash; no user info,
+    /// query or fragment.
+    pub links: BTreeMap<String, url::Url>,
+}
+
+/// Why a manifest is refused.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ManifestError {
+    /// Not JSON, a field missing or of the wrong type, or a field the format does not know;
+    /// carries the parser message.
+    Malformed(String),
+    /// `manifestVersion` is not a version this build reads.
+    UnsupportedVersion(u64),
+    /// The widget id is not a DNS label.
+    InvalidId(String),
+    /// A command id is not a DNS label.
+    InvalidCommandId(String),
+    /// A link id is not a DNS label.
+    InvalidLinkId(String),
+    /// `name` is empty or only whitespace.
+    BlankName,
+    /// `author` is empty or only whitespace.
+    BlankAuthor,
+    /// The command line of this command id has no element.
+    EmptyCommandLine(String),
+    /// The command line of this command id holds an empty element.
+    EmptyCommandArgument(String),
+    /// The address of this link id is not a valid link prefix, for this reason.
+    InvalidLink(String, LinkProblem),
+}
+
+/// Why the address of a link is not a valid link prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkProblem {
+    /// Not an `https://` address.
+    NotHttps,
+    /// No host.
+    NoHost,
+    /// A user name or a password.
+    UserInfo,
+    /// A query, even empty.
+    Query,
+    /// A fragment, even empty.
+    Fragment,
+    /// A path that does not end with `/`.
+    PathNotEndingWithSlash,
+    /// A path holding an encoded slash or backslash (`%2f`, `%5c`, any case).
+    EncodedSeparator,
+}
+
+impl fmt::Display for LinkProblem {
+    /// Writes what the link address must be or must not hold.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotHttps => "must be an https:// address",
+            Self::NoHost => "must have a host",
+            Self::UserInfo => "must not hold a user name or password",
+            Self::Query => "must not hold a query",
+            Self::Fragment => "must not hold a fragment",
+            Self::PathNotEndingWithSlash => "must have a path ending with /",
+            Self::EncodedSeparator => "must not hold an encoded / or \\ in its path",
+        })
+    }
+}
+
+impl fmt::Display for ManifestError {
+    /// Writes the reason the manifest is refused, readable by a widget author.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const LABEL: &str =
+            "1 to 63 lowercase letters, digits or hyphens, not starting or ending with a hyphen";
+        match self {
+            Self::Malformed(message) => write!(f, "the manifest is malformed: {message}"),
+            Self::UnsupportedVersion(version) => write!(
+                f,
+                "manifest version {version} is not supported: expected {MANIFEST_VERSION}"
+            ),
+            Self::InvalidId(id) => write!(f, "the widget id {id:?} must be {LABEL}"),
+            Self::InvalidCommandId(id) => write!(f, "the command id {id:?} must be {LABEL}"),
+            Self::InvalidLinkId(id) => write!(f, "the link id {id:?} must be {LABEL}"),
+            Self::BlankName => write!(f, "the widget name must not be blank"),
+            Self::BlankAuthor => write!(f, "the widget author must not be blank"),
+            Self::EmptyCommandLine(id) => write!(f, "the command {id:?} has an empty command line"),
+            Self::EmptyCommandArgument(id) => {
+                write!(
+                    f,
+                    "the command {id:?} has an empty element in its command line"
+                )
+            }
+            Self::InvalidLink(id, problem) => write!(f, "the link {id:?} {problem}"),
+        }
+    }
+}
+
+impl std::error::Error for ManifestError {}
+
+/// Tells whether `id` is a DNS label: 1 to 63 lowercase ASCII letters, digits
+/// or hyphens, neither starting nor ending with a hyphen.
+fn is_label(id: &str) -> bool {
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    (1..=63).contains(&id.len())
+        && id.chars().all(allowed)
+        && !id.starts_with('-')
+        && !id.ends_with('-')
+}
+
+/// Parses `address` as a link prefix: `https://`, a host, an optional port and a
+/// path ending with `/` holding no encoded slash or backslash, without user info,
+/// query or fragment.
+///
+/// # Errors
+/// The first rule `address` breaks, as a [`LinkProblem`].
+fn parse_link(address: &str) -> Result<url::Url, LinkProblem> {
+    let link = url::Url::parse(address).map_err(|error| match error {
+        url::ParseError::EmptyHost => LinkProblem::NoHost,
+        _ => LinkProblem::NotHttps,
+    })?;
+    if link.scheme() != "https" {
+        return Err(LinkProblem::NotHttps);
+    }
+    if link.host_str().is_none_or(str::is_empty) {
+        return Err(LinkProblem::NoHost);
+    }
+    if !link.username().is_empty() || link.password().is_some() {
+        return Err(LinkProblem::UserInfo);
+    }
+    if link.query().is_some() {
+        return Err(LinkProblem::Query);
+    }
+    if link.fragment().is_some() {
+        return Err(LinkProblem::Fragment);
+    }
+    if !link.path().ends_with('/') {
+        return Err(LinkProblem::PathNotEndingWithSlash);
+    }
+    if has_encoded_separator(link.path()) {
+        return Err(LinkProblem::EncodedSeparator);
+    }
+    Ok(link)
+}
+
+/// Tells whether `address` parses as an `https://` URL on the host and port of
+/// link prefix `link`, without user info, with a path under the path of `link`
+/// and holding no encoded slash or backslash.
+/// Both are compared after parsing, so `..` and `%2e` segments are resolved first.
+fn is_under_link(address: &str, link: &url::Url) -> bool {
+    url::Url::parse(address).is_ok_and(|target| {
+        target.scheme() == "https"
+            && target.host_str().is_some()
+            && target.host_str() == link.host_str()
+            && target.port_or_known_default() == link.port_or_known_default()
+            && target.username().is_empty()
+            && target.password().is_none()
+            && target.path().starts_with(link.path())
+            && !has_encoded_separator(target.path())
+    })
+}
+
+/// Tells whether `path` holds an encoded slash or backslash (`%2f`, `%5c`, any case).
+fn has_encoded_separator(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.contains("%2f") || lower.contains("%5c")
+}
+
+/// Parses and validates the manifest JSON `source`.
+///
+/// # Errors
+/// The first rule of the manifest format that `source` breaks, as a [`ManifestError`].
+pub fn parse_manifest(source: &str) -> Result<Manifest, ManifestError> {
+    let raw: RawManifest = serde_json::from_str(source)
+        .map_err(|error| ManifestError::Malformed(error.to_string()))?;
+    if raw.manifest_version != MANIFEST_VERSION {
+        return Err(ManifestError::UnsupportedVersion(raw.manifest_version));
+    }
+    if !is_label(&raw.id) {
+        return Err(ManifestError::InvalidId(raw.id));
+    }
+    if raw.name.trim().is_empty() {
+        return Err(ManifestError::BlankName);
+    }
+    if raw.author.trim().is_empty() {
+        return Err(ManifestError::BlankAuthor);
+    }
+    for (id, line) in &raw.commands {
+        if !is_label(id) {
+            return Err(ManifestError::InvalidCommandId(id.clone()));
+        }
+        if line.is_empty() {
+            return Err(ManifestError::EmptyCommandLine(id.clone()));
+        }
+        if line.iter().any(String::is_empty) {
+            return Err(ManifestError::EmptyCommandArgument(id.clone()));
+        }
+    }
+    let mut links = BTreeMap::new();
+    for (id, address) in raw.links {
+        if !is_label(&id) {
+            return Err(ManifestError::InvalidLinkId(id));
+        }
+        match parse_link(&address) {
+            Ok(link) => links.insert(id, link),
+            Err(problem) => return Err(ManifestError::InvalidLink(id, problem)),
+        };
+    }
+    Ok(Manifest {
+        id: raw.id,
+        name: raw.name,
+        author: raw.author,
+        commands: raw.commands,
+        links,
+    })
+}
+
+/// Returns the manifests of the known widgets. An embedded manifest that does
+/// not validate is left out; a test keeps every embedded manifest valid.
+pub fn known_widgets() -> Vec<Manifest> {
+    EMBEDDED_MANIFESTS
+        .iter()
+        .filter_map(|source| parse_manifest(source).ok())
+        .collect()
+}
+
+/// What a widget asks Cloître to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RequestKind {
+    /// Run a declared command.
+    Run,
+    /// Open an address under a declared link.
+    Open,
+}
+
+/// Checks a request of widget `widget_id` to run command `id`, or to open
+/// address `url` under link `id`, against the manifests in `widgets`. `url` is
+/// required for [`RequestKind::Open`] and ignored for [`RequestKind::Run`].
+///
+/// # Errors
+/// Always refuses: [`AppError::UnknownWidget`], [`AppError::UndeclaredCommand`],
+/// [`AppError::UndeclaredLink`] or [`AppError::AddressOutsideLink`] (`url` missing
+/// or not under the link) when the manifest does not allow the request,
+/// [`AppError::WidgetRequestNotAvailable`] when it does, since nothing is run nor
+/// opened yet.
+pub fn check_request(
+    widgets: &[Manifest],
+    widget_id: &str,
+    kind: RequestKind,
+    id: &str,
+    url: Option<&str>,
+) -> Result<(), AppError> {
+    let widget = widgets
+        .iter()
+        .find(|widget| widget.id == widget_id)
+        .ok_or_else(|| AppError::UnknownWidget(widget_id.to_owned()))?;
+    match kind {
+        RequestKind::Run if !widget.commands.contains_key(id) => {
+            Err(AppError::UndeclaredCommand(id.to_owned()))
+        }
+        RequestKind::Run => Err(AppError::WidgetRequestNotAvailable),
+        RequestKind::Open => {
+            let link = widget
+                .links
+                .get(id)
+                .ok_or_else(|| AppError::UndeclaredLink(id.to_owned()))?;
+            if url.is_some_and(|address| is_under_link(address, link)) {
+                Err(AppError::WidgetRequestNotAvailable)
+            } else {
+                Err(AppError::AddressOutsideLink(id.to_owned()))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Returns a valid manifest JSON with `field` set to `value`, or removed when `value` is null.
+    fn manifest_with(field: &str, value: serde_json::Value) -> String {
+        let mut manifest = serde_json::json!({
+            "manifestVersion": 1,
+            "id": "sample",
+            "name": "Sample widget",
+            "author": "Example author",
+            "commands": { "build": ["tool", "build"] },
+            "links": { "docs": "https://example.com/docs/" }
+        });
+        if value.is_null() {
+            manifest.as_object_mut().unwrap().remove(field);
+        } else {
+            manifest[field] = value;
+        }
+        manifest.to_string()
+    }
+
+    /// Returns the manifest of the first test widget, `probe-a`.
+    fn probe() -> Manifest {
+        parse_manifest(include_str!("../widget-probe/probe-a.manifest.json")).unwrap()
+    }
+
+    #[test]
+    fn a_valid_manifest_is_accepted() {
+        let manifest = parse_manifest(&manifest_with("id", "sample".into())).unwrap();
+        assert_eq!(manifest.id, "sample");
+        assert_eq!(manifest.name, "Sample widget");
+        assert_eq!(manifest.author, "Example author");
+        assert_eq!(manifest.commands["build"], ["tool", "build"]);
+        assert_eq!(manifest.links["docs"].as_str(), "https://example.com/docs/");
+    }
+
+    #[test]
+    fn commands_and_links_may_be_empty_or_absent() {
+        let empty = manifest_with("commands", serde_json::json!({}));
+        assert!(parse_manifest(&empty).unwrap().commands.is_empty());
+        let absent = manifest_with("links", serde_json::Value::Null);
+        assert!(parse_manifest(&absent).unwrap().links.is_empty());
+    }
+
+    #[test]
+    fn every_embedded_manifest_is_valid_and_known() {
+        for source in EMBEDDED_MANIFESTS {
+            parse_manifest(source).unwrap();
+        }
+        assert_eq!(known_widgets().len(), EMBEDDED_MANIFESTS.len());
+        let ids: Vec<String> = known_widgets()
+            .into_iter()
+            .map(|widget| widget.id)
+            .collect();
+        assert_eq!(ids, ["probe-a", "probe-b"]);
+    }
+
+    #[test]
+    fn invalid_json_is_refused() {
+        assert!(matches!(
+            parse_manifest("{ not json"),
+            Err(ManifestError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn an_unknown_field_is_refused() {
+        let source = manifest_with("permissions", serde_json::json!(["all"]));
+        assert!(matches!(
+            parse_manifest(&source),
+            Err(ManifestError::Malformed(message)) if message.contains("permissions")
+        ));
+    }
+
+    #[test]
+    fn a_missing_field_is_refused() {
+        let source = manifest_with("author", serde_json::Value::Null);
+        assert!(matches!(
+            parse_manifest(&source),
+            Err(ManifestError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn another_manifest_version_is_refused() {
+        let source = manifest_with("manifestVersion", 2.into());
+        assert_eq!(
+            parse_manifest(&source),
+            Err(ManifestError::UnsupportedVersion(2))
+        );
+        assert_eq!(
+            ManifestError::UnsupportedVersion(2).to_string(),
+            "manifest version 2 is not supported: expected 1"
+        );
+    }
+
+    #[test]
+    fn a_widget_id_that_is_not_a_dns_label_is_refused() {
+        let too_long = "a".repeat(64);
+        for id in [
+            "",
+            "Probe",
+            "-probe",
+            "probe-",
+            "pro_be",
+            "pro.be",
+            too_long.as_str(),
+        ] {
+            let source = manifest_with("id", id.into());
+            assert_eq!(
+                parse_manifest(&source),
+                Err(ManifestError::InvalidId(id.to_owned())),
+                "{id}"
+            );
+        }
+        let longest = "a".repeat(63);
+        for id in ["a", "0", "my-widget-2", longest.as_str()] {
+            assert!(
+                parse_manifest(&manifest_with("id", id.into())).is_ok(),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_command_id_that_is_not_a_dns_label_is_refused() {
+        let source = manifest_with("commands", serde_json::json!({ "Build": ["tool"] }));
+        assert_eq!(
+            parse_manifest(&source),
+            Err(ManifestError::InvalidCommandId("Build".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_link_id_that_is_not_a_dns_label_is_refused() {
+        let source = manifest_with(
+            "links",
+            serde_json::json!({ "my docs": "https://example.com/" }),
+        );
+        assert_eq!(
+            parse_manifest(&source),
+            Err(ManifestError::InvalidLinkId("my docs".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_blank_name_is_refused() {
+        for name in ["", "   "] {
+            let source = manifest_with("name", name.into());
+            assert_eq!(parse_manifest(&source), Err(ManifestError::BlankName));
+        }
+    }
+
+    #[test]
+    fn a_blank_author_is_refused() {
+        for author in ["", "\t "] {
+            let source = manifest_with("author", author.into());
+            assert_eq!(parse_manifest(&source), Err(ManifestError::BlankAuthor));
+        }
+    }
+
+    #[test]
+    fn an_empty_command_line_is_refused() {
+        let source = manifest_with("commands", serde_json::json!({ "build": [] }));
+        assert_eq!(
+            parse_manifest(&source),
+            Err(ManifestError::EmptyCommandLine("build".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_command_line_with_an_empty_element_is_refused() {
+        let source = manifest_with("commands", serde_json::json!({ "build": ["tool", ""] }));
+        assert_eq!(
+            parse_manifest(&source),
+            Err(ManifestError::EmptyCommandArgument("build".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_link_that_is_not_a_valid_prefix_is_refused_with_its_problem() {
+        for (address, problem) in [
+            ("http://example.com/", LinkProblem::NotHttps),
+            ("file:///etc/hosts", LinkProblem::NotHttps),
+            ("javascript:alert(1)", LinkProblem::NotHttps),
+            ("example.com/", LinkProblem::NotHttps),
+            ("https://", LinkProblem::NoHost),
+            ("https://user@example.com/", LinkProblem::UserInfo),
+            ("https://:secret@example.com/", LinkProblem::UserInfo),
+            ("https://example.com/docs/?page=1", LinkProblem::Query),
+            ("https://example.com/docs/?", LinkProblem::Query),
+            ("https://example.com/docs/#top", LinkProblem::Fragment),
+            ("https://example.com/docs/#", LinkProblem::Fragment),
+            (
+                "https://example.com/docs",
+                LinkProblem::PathNotEndingWithSlash,
+            ),
+            (
+                "https://example.com/docs/index.html",
+                LinkProblem::PathNotEndingWithSlash,
+            ),
+            ("https://example.com/a%2fb/", LinkProblem::EncodedSeparator),
+            ("https://example.com/a%2Fb/", LinkProblem::EncodedSeparator),
+            ("https://example.com/a%5cb/", LinkProblem::EncodedSeparator),
+            ("https://example.com/a%5Cb/", LinkProblem::EncodedSeparator),
+        ] {
+            let source = manifest_with("links", serde_json::json!({ "docs": address }));
+            assert_eq!(
+                parse_manifest(&source),
+                Err(ManifestError::InvalidLink("docs".to_owned(), problem)),
+                "{address}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_link_prefix_may_have_a_port_and_is_kept_parsed() {
+        for (address, parsed) in [
+            ("https://example.com", "https://example.com/"),
+            (
+                "https://example.com:8443/docs/",
+                "https://example.com:8443/docs/",
+            ),
+            (
+                "https://EXAMPLE.com:443/a/../docs/",
+                "https://example.com/docs/",
+            ),
+        ] {
+            let source = manifest_with("links", serde_json::json!({ "docs": address }));
+            let manifest = parse_manifest(&source).unwrap();
+            assert_eq!(manifest.links["docs"].as_str(), parsed, "{address}");
+        }
+    }
+
+    #[test]
+    fn every_manifest_refusal_says_why_and_names_what_is_wrong() {
+        let label =
+            "1 to 63 lowercase letters, digits or hyphens, not starting or ending with a hyphen";
+        for (refusal, reason) in [
+            (
+                ManifestError::Malformed("expected value".to_owned()),
+                "the manifest is malformed: expected value".to_owned(),
+            ),
+            (
+                ManifestError::InvalidId("Bad".to_owned()),
+                format!("the widget id \"Bad\" must be {label}"),
+            ),
+            (
+                ManifestError::InvalidCommandId("Run".to_owned()),
+                format!("the command id \"Run\" must be {label}"),
+            ),
+            (
+                ManifestError::InvalidLinkId("Doc".to_owned()),
+                format!("the link id \"Doc\" must be {label}"),
+            ),
+            (
+                ManifestError::BlankName,
+                "the widget name must not be blank".to_owned(),
+            ),
+            (
+                ManifestError::BlankAuthor,
+                "the widget author must not be blank".to_owned(),
+            ),
+            (
+                ManifestError::EmptyCommandLine("build".to_owned()),
+                "the command \"build\" has an empty command line".to_owned(),
+            ),
+            (
+                ManifestError::EmptyCommandArgument("build".to_owned()),
+                "the command \"build\" has an empty element in its command line".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::NotHttps),
+                "the link \"docs\" must be an https:// address".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::NoHost),
+                "the link \"docs\" must have a host".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::UserInfo),
+                "the link \"docs\" must not hold a user name or password".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::Query),
+                "the link \"docs\" must not hold a query".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::Fragment),
+                "the link \"docs\" must not hold a fragment".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::PathNotEndingWithSlash),
+                "the link \"docs\" must have a path ending with /".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::EncodedSeparator),
+                "the link \"docs\" must not hold an encoded / or \\ in its path".to_owned(),
+            ),
+        ] {
+            assert_eq!(refusal.to_string(), reason);
+        }
+    }
+
+    #[test]
+    fn a_request_from_an_unknown_widget_is_refused() {
+        let refusal =
+            check_request(&[probe()], "other", RequestKind::Run, "echo", None).unwrap_err();
+        assert_eq!(refusal, AppError::UnknownWidget("other".to_owned()));
+        assert_eq!(refusal.to_string(), "no widget with id \"other\"");
+    }
+
+    #[test]
+    fn running_an_undeclared_command_is_refused() {
+        let refusal =
+            check_request(&[probe()], "probe-a", RequestKind::Run, "home", None).unwrap_err();
+        assert_eq!(refusal, AppError::UndeclaredCommand("home".to_owned()));
+        assert_eq!(
+            refusal.to_string(),
+            "the widget declares no command \"home\""
+        );
+    }
+
+    #[test]
+    fn opening_an_undeclared_link_is_refused() {
+        let refusal = check_request(
+            &[probe()],
+            "probe-a",
+            RequestKind::Open,
+            "echo",
+            Some("https://example.com/"),
+        )
+        .unwrap_err();
+        assert_eq!(refusal, AppError::UndeclaredLink("echo".to_owned()));
+        assert_eq!(refusal.to_string(), "the widget declares no link \"echo\"");
+    }
+
+    #[test]
+    fn a_declared_command_or_link_is_refused_as_not_available_yet() {
+        for (kind, id, url) in [
+            (RequestKind::Run, "echo", None),
+            (RequestKind::Open, "home", Some("https://example.com/")),
+            (
+                RequestKind::Open,
+                "home",
+                Some("https://example.com/widgets/probe?tab=1#top"),
+            ),
+        ] {
+            let refusal = check_request(&[probe()], "probe-a", kind, id, url).unwrap_err();
+            assert_eq!(refusal, AppError::WidgetRequestNotAvailable);
+            assert_eq!(refusal.to_string(), "not available yet");
+        }
+    }
+
+    /// Returns a widget whose link `code` is the prefix `prefix`.
+    fn widget_with_link(prefix: &str) -> Manifest {
+        let source = manifest_with("links", serde_json::json!({ "code": prefix }));
+        parse_manifest(&source).unwrap()
+    }
+
+    /// Checks opening `url` under link `code` of a widget whose link `code` is `prefix`.
+    fn open(prefix: &str, url: Option<&str>) -> AppError {
+        check_request(
+            &[widget_with_link(prefix)],
+            "sample",
+            RequestKind::Open,
+            "code",
+            url,
+        )
+        .unwrap_err()
+    }
+
+    #[test]
+    fn an_address_under_the_link_is_refused_as_not_available_yet() {
+        for url in [
+            "https://github.com/org/",
+            "https://github.com/org/repo/issues",
+            "https://github.com/org/my%20repo/",
+            "https://GitHub.com:443/org/repo",
+            "https://github.com/org/a/../repo/",
+            "https://github.com/org/repo?q=1#top",
+        ] {
+            assert_eq!(
+                open("https://github.com/org/", Some(url)),
+                AppError::WidgetRequestNotAvailable,
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_address_outside_the_link_is_refused() {
+        for url in [
+            "https://github.com/org-other/x",
+            "https://github.com/org",
+            "https://github.com/",
+            "https://github.com.evil.com/org/",
+            "https://evil.com/github.com/org/",
+            "https://github.com:8443/org/",
+            "https://user@github.com/org/",
+            "https://user:secret@github.com/org/",
+            "https://github.com/org/../other/",
+            "https://github.com/org/%2e%2e/other/",
+            "https://github.com/org/.%2E/other/",
+            "https://github.com/org/..%2fx",
+            "https://github.com/org/..%2Fx",
+            "https://github.com/org/..%5Cx",
+            "https://github.com/org/..%5cx",
+            "http://github.com/org/",
+            "javascript:alert(1)",
+            "github.com/org/",
+            "",
+        ] {
+            let refusal = open("https://github.com/org/", Some(url));
+            assert_eq!(
+                refusal,
+                AppError::AddressOutsideLink("code".to_owned()),
+                "{url}"
+            );
+            assert_eq!(
+                refusal.to_string(),
+                "the address is outside the link \"code\""
+            );
+        }
+    }
+
+    #[test]
+    fn an_address_outside_a_link_with_a_port_is_refused() {
+        let prefix = "https://example.com:8443/docs/";
+        assert_eq!(
+            open(prefix, Some("https://example.com:8443/docs/a")),
+            AppError::WidgetRequestNotAvailable
+        );
+        for url in [
+            "https://example.com/docs/a",
+            "https://example.com:9443/docs/a",
+        ] {
+            assert_eq!(
+                open(prefix, Some(url)),
+                AppError::AddressOutsideLink("code".to_owned()),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn opening_a_link_without_an_address_is_refused() {
+        assert_eq!(
+            open("https://github.com/org/", None),
+            AppError::AddressOutsideLink("code".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_backslash_is_read_as_a_slash_before_the_prefix_is_compared() {
+        assert_eq!(
+            open(
+                "https://github.com/org/",
+                Some("https://github.com\\org\\repo")
+            ),
+            AppError::WidgetRequestNotAvailable
+        );
+        for url in [
+            "https://github.com/org\\..\\other/",
+            "https://github.com/org/..\\other/",
+        ] {
+            assert_eq!(
+                open("https://github.com/org/", Some(url)),
+                AppError::AddressOutsideLink("code".to_owned()),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_encoded_slash_outside_the_path_does_not_refuse_the_address() {
+        for url in [
+            "https://github.com/org/repo?next=%2Fother",
+            "https://github.com/org/repo#%5Cother",
+        ] {
+            assert_eq!(
+                open("https://github.com/org/", Some(url)),
+                AppError::WidgetRequestNotAvailable,
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_link_on_the_root_path_allows_every_path_of_its_host_only() {
+        for url in ["https://example.com/", "https://example.com/any/path"] {
+            assert_eq!(
+                open("https://example.com", Some(url)),
+                AppError::WidgetRequestNotAvailable,
+                "{url}"
+            );
+        }
+        assert_eq!(
+            open("https://example.com", Some("https://other.example.com/")),
+            AppError::AddressOutsideLink("code".to_owned())
+        );
+    }
+
+    #[test]
+    fn running_a_declared_command_ignores_an_address() {
+        assert_eq!(
+            check_request(
+                &[probe()],
+                "probe-a",
+                RequestKind::Run,
+                "echo",
+                Some("https://evil.example/")
+            )
+            .unwrap_err(),
+            AppError::WidgetRequestNotAvailable
+        );
+    }
+
+    #[test]
+    fn the_request_kind_is_read_from_its_lowercase_name() {
+        let kinds: Vec<RequestKind> = serde_json::from_str(r#"["run", "open"]"#).unwrap();
+        assert_eq!(kinds, [RequestKind::Run, RequestKind::Open]);
+        assert!(serde_json::from_str::<RequestKind>(r#""exec""#).is_err());
+    }
+
+    #[test]
+    fn only_a_development_build_compiles_the_widgets_and_their_request_command() {
+        let lib = include_str!("lib.rs").replace("\r\n", "\n");
+        assert!(lib.contains("#[cfg(debug_assertions)]\nmod widgets;"));
+        assert!(lib.contains("#[cfg(debug_assertions)]\n            commands::widget_request,"));
+        let commands = include_str!("commands.rs").replace("\r\n", "\n");
+        assert!(
+            commands
+                .contains("#[cfg(debug_assertions)]\n#[tauri::command]\npub fn widget_request(")
+        );
+    }
+}
