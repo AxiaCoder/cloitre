@@ -53,11 +53,17 @@ impl Instant {
     }
 }
 
+/// How long before the listing a process must have been created to be the
+/// listed one, in `FILETIME` ticks: 1 second. A frozen renderer has run for at
+/// least the 5 seconds of the heartbeat before it is listed.
+const CREATION_MARGIN: u64 = 10_000_000;
+
 /// Whether a process created at `created` may be the one listed at `listed`:
-/// only a process created at or before the listing may. A process created
-/// after it holds a pid reused since the listing.
+/// only a process created at least [`CREATION_MARGIN`] before the listing may.
+/// A process created later may hold a pid reused since the listing, the
+/// creation time being rounded down to the clock tick (about 15.6 ms).
 fn created_by_listing(created: Instant, listed: Instant) -> bool {
-    created <= listed
+    created.0.saturating_add(CREATION_MARGIN) <= listed.0
 }
 
 /// The processes of the webview, or the reason they could not be listed.
@@ -174,13 +180,13 @@ fn process_kind(kind: COREWEBVIEW2_PROCESS_KIND) -> ProcessKind {
 }
 
 /// Terminates process `pid`, listed by [`list_processes`] called at or after
-/// `listed`. A process created after `listed` is refused: its pid was reused
-/// since the listing, so it is not the listed one.
+/// `listed`. A process created less than [`CREATION_MARGIN`] before `listed`,
+/// or after it, is refused: its pid may have been reused since the listing.
 ///
 /// # Errors
 /// [`AppError::WidgetRecoveryFailed`] when the process cannot be opened, its
-/// creation time cannot be read, it was created after `listed`, or it refuses
-/// to be terminated.
+/// creation time cannot be read, it was created less than [`CREATION_MARGIN`]
+/// before `listed`, or it refuses to be terminated.
 pub fn terminate(pid: u32, listed: Instant) -> Result<(), AppError> {
     // SAFETY: OpenProcess takes plain values; a null handle is checked below.
     let process = unsafe {
@@ -202,8 +208,8 @@ pub fn terminate(pid: u32, listed: Instant) -> Result<(), AppError> {
     outcome
 }
 
-/// Terminates the open process `process` of pid `pid` if it was created at or
-/// before `listed`. The open handle keeps `pid` bound to that process from
+/// Terminates the open process `process` of pid `pid` if it was created at
+/// least [`CREATION_MARGIN`] before `listed`. The open handle keeps `pid` bound to that process from
 /// the check to the termination. Does not close `process`.
 ///
 /// # Errors
@@ -226,7 +232,7 @@ fn terminate_open(process: HANDLE, pid: u32, listed: Instant) -> Result<(), AppE
     }
     if !created_by_listing(Instant::from_filetime(created), listed) {
         return Err(AppError::WidgetRecoveryFailed(format!(
-            "process {pid} was created after the listing: its pid was reused"
+            "process {pid} was created less than 1 second before the listing: its pid may have been reused"
         )));
     }
     // SAFETY: `process` is an open handle with termination rights.
@@ -294,11 +300,28 @@ mod tests {
     }
 
     #[test]
-    fn only_a_process_created_at_or_before_the_listing_may_be_terminated() {
-        let listed = Instant(1_000);
-        assert!(created_by_listing(Instant(999), listed));
-        assert!(created_by_listing(Instant(1_000), listed));
-        assert!(!created_by_listing(Instant(1_001), listed));
+    fn only_a_process_created_the_margin_before_the_listing_may_be_terminated() {
+        let listed = Instant(100_000_000);
+        let margin_before = listed.0 - CREATION_MARGIN;
+        assert!(created_by_listing(Instant(margin_before - 1), listed));
+        assert!(created_by_listing(Instant(margin_before), listed));
+        assert!(!created_by_listing(Instant(margin_before + 1), listed));
+        assert!(!created_by_listing(listed, listed));
+    }
+
+    #[test]
+    fn a_process_created_within_the_margin_before_the_listing_is_not_terminated() {
+        let listed = Instant(Instant::now().0 + CREATION_MARGIN / 2);
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 >NUL"])
+            .spawn()
+            .expect("cmd starts");
+        let refusal = terminate(child.id(), listed);
+        let still_running = child.try_wait().expect("child is readable").is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(matches!(refusal, Err(AppError::WidgetRecoveryFailed(_))));
+        assert!(still_running);
     }
 
     #[test]
@@ -323,8 +346,7 @@ mod tests {
             .args(["/C", "ping -n 30 127.0.0.1 >NUL"])
             .spawn()
             .expect("cmd starts");
-        std::thread::sleep(Duration::from_millis(20));
-        let outcome = terminate(child.id(), Instant::now());
+        let outcome = terminate(child.id(), Instant(Instant::now().0 + CREATION_MARGIN));
         let status = child.wait().expect("child ends");
         assert!(outcome.is_ok(), "{outcome:?}");
         assert_eq!(status.code(), Some(TERMINATED_EXIT_CODE as i32));
