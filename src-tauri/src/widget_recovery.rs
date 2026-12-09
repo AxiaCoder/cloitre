@@ -106,9 +106,10 @@ pub fn recover(webview: &tauri::Webview, widget_id: &str) -> Result<(), AppError
     }
     #[cfg(windows)]
     {
+        let listed = windows::Instant::now();
         let processes = windows::list_processes(webview)?;
         let pid = select_process(&widgets, widget_id, &processes, std::process::id())?;
-        windows::terminate(pid)
+        windows::terminate(pid, listed)
     }
     #[cfg(not(windows))]
     {
