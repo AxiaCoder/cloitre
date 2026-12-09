@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: vi.fn() }));
@@ -63,5 +65,29 @@ describe("variantQuery", () => {
   it("asks for csp=off only for the variant without CSP", () => {
     expect(variantQuery("csp")).toBe("");
     expect(variantQuery("csp-off")).toBe("?csp=off");
+  });
+});
+
+describe("the widget frame panel", () => {
+  const source = readFileSync(new URL("./widget-frame.ts", import.meta.url), "utf8");
+
+  it("sandboxes the frame with scripts only, never same-origin", () => {
+    expect(source.match(/setAttribute\("sandbox", "([^"]*)"\)/g)).toEqual([
+      'setAttribute("sandbox", "allow-scripts")',
+    ]);
+    expect(source).not.toContain("allow-same-origin");
+  });
+
+  it("reads only the messages of its own channel port", () => {
+    expect(source.match(/onmessage|addEventListener\("message"/g)).toEqual(["onmessage"]);
+    expect(source).toContain("channel.port1.onmessage =");
+    expect(source).toContain("[channel.port2]");
+  });
+
+  it("is loaded by the app page in a development build only", () => {
+    const main = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
+    expect(main.match(/import\("\.\/widget-frame"\)/g)).toHaveLength(1);
+    expect(main).toMatch(/if \(import\.meta\.env\.DEV\) \{\s*void import\("\.\/widget-frame"\)/);
+    expect(main).not.toMatch(/^import .*widget-frame/m);
   });
 });

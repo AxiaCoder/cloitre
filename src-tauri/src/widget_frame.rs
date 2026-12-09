@@ -130,8 +130,30 @@ base-uri 'none'; form-action 'none'"
     }
 
     #[test]
+    fn serves_exactly_the_two_probe_files() {
+        let names: Vec<&str> = FILES.iter().map(|(name, _, _)| *name).collect();
+        assert_eq!(names, ["index.html", "probe.js"]);
+        assert_eq!(
+            respond("/probe.js", None).body(),
+            include_str!("../widget-probe/probe.js").as_bytes()
+        );
+    }
+
+    #[test]
     fn a_query_close_to_csp_off_keeps_the_csp() {
-        for query in ["csp=offx", "xcsp=off", "csp=OFF", "csp"] {
+        for query in [
+            "csp=offx",
+            "xcsp=off",
+            "csp=OFF",
+            "CSP=OFF",
+            "csp",
+            "",
+            "csp=of",
+            "csp=off=1",
+            "csp%3Doff",
+            "csp= off",
+            "csp=off;x=1",
+        ] {
             let response = respond("/index.html", Some(query));
             assert_eq!(
                 header_of(&response, header::CONTENT_SECURITY_POLICY),
@@ -153,6 +175,14 @@ base-uri 'none'; form-action 'none'"
             "/./index.html",
             "//index.html",
             "/INDEX.HTML",
+            "/%2e%2e/Cargo.toml",
+            "/%69ndex.html",
+            "/index.html%00",
+            "/index.html/",
+            "/index.html ",
+            "\\index.html",
+            "/src/lib.rs",
+            "/../src-tauri/widget-probe/index.html",
         ] {
             let response = respond(path, None);
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");

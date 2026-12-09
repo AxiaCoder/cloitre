@@ -494,6 +494,32 @@ mod tests {
     }
 
     #[test]
+    fn release_csp_forbids_frames_and_dev_csp_allows_only_the_widget_protocol() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let security = &config["app"]["security"];
+        assert_eq!(security["csp"]["frame-src"], "'none'");
+        assert_eq!(
+            security["devCsp"]["frame-src"],
+            "http://widget.localhost widget:"
+        );
+        for policy in ["csp", "devCsp"] {
+            assert!(security[policy].get("child-src").is_none(), "{policy}");
+        }
+    }
+
+    #[test]
+    fn only_a_development_build_compiles_and_registers_the_widget_protocol() {
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
+        assert!(source.contains("#[cfg(debug_assertions)]\nmod widget_frame;"));
+        let call = concat!("widget_frame", "::register(builder);");
+        assert!(source.contains(&format!(
+            "#[cfg(debug_assertions)]\n    {{\n        builder = {call}\n    }}"
+        )));
+        assert_eq!(source.matches(call).count(), 1);
+    }
+
+    #[test]
     fn windows_build_ships_exactly_the_bundled_conpty_files() {
         let config: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.windows.conf.json")).unwrap();
