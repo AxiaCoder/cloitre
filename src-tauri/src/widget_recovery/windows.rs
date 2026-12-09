@@ -94,7 +94,9 @@ fn read_listing(
     };
     let mut processes = Vec::new();
     // SAFETY: every out pointer is a live local of the expected type; strings
-    // WebView2 allocates are freed by `take_pwstr`.
+    // WebView2 allocates are freed by `take_pwstr`. A frame collection stays
+    // bound while its iterator is used: the iterator does not keep it alive,
+    // and reading it after the collection is released crashes the app.
     unsafe {
         let mut count = 0u32;
         collection.Count(&mut count)?;
@@ -106,7 +108,8 @@ fn read_listing(
             let mut kind = COREWEBVIEW2_PROCESS_KIND::default();
             info.Kind(&mut kind)?;
             let mut frame_urls = Vec::new();
-            let frames = entry.AssociatedFrameInfos()?.GetIterator()?;
+            let frame_infos = entry.AssociatedFrameInfos()?;
+            let frames = frame_infos.GetIterator()?;
             let mut has_current = BOOL::default();
             frames.HasCurrent(&mut has_current)?;
             while has_current.as_bool() {
@@ -186,6 +189,27 @@ mod tests {
     #[test]
     fn no_collection_lists_no_process() {
         assert_eq!(read_listing(None).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn the_frame_iterator_is_taken_from_a_bound_collection() {
+        let source = include_str!("windows.rs").replace("\r\n", "\n");
+        let start = source
+            .find(concat!("fn read_", "listing("))
+            .expect("read_listing is in the source");
+        let length = source[start..]
+            .find("\n}\n")
+            .expect("read_listing has a closing brace");
+        let body = &source[start..start + length];
+        for temporary in [
+            concat!(")?", ".GetIterator()"),
+            concat!(")", ".GetIterator()"),
+        ] {
+            assert!(
+                !body.contains(temporary),
+                "GetIterator is called on a temporary collection in read_listing"
+            );
+        }
     }
 
     #[test]
