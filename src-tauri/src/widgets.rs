@@ -46,7 +46,8 @@ pub struct Manifest {
     /// Declared command lines by command id: the program first, then its arguments, none empty.
     pub commands: BTreeMap<String, Vec<String>>,
     /// Declared address prefixes by link id: `https://`, a host, an optional port and a
-    /// path ending with `/`; no user info, query or fragment.
+    /// path ending with `/` and holding no encoded slash or backslash; no user info,
+    /// query or fragment.
     pub links: BTreeMap<String, url::Url>,
 }
 
@@ -91,6 +92,8 @@ pub enum LinkProblem {
     Fragment,
     /// A path that does not end with `/`.
     PathNotEndingWithSlash,
+    /// A path holding an encoded slash or backslash (`%2f`, `%5c`, any case).
+    EncodedSeparator,
 }
 
 impl fmt::Display for LinkProblem {
@@ -103,6 +106,7 @@ impl fmt::Display for LinkProblem {
             Self::Query => "must not hold a query",
             Self::Fragment => "must not hold a fragment",
             Self::PathNotEndingWithSlash => "must have a path ending with /",
+            Self::EncodedSeparator => "must not hold an encoded / or \\ in its path",
         })
     }
 }
@@ -148,7 +152,8 @@ fn is_label(id: &str) -> bool {
 }
 
 /// Parses `address` as a link prefix: `https://`, a host, an optional port and a
-/// path ending with `/`, without user info, query or fragment.
+/// path ending with `/` holding no encoded slash or backslash, without user info,
+/// query or fragment.
 ///
 /// # Errors
 /// The first rule `address` breaks, as a [`LinkProblem`].
@@ -174,6 +179,9 @@ fn parse_link(address: &str) -> Result<url::Url, LinkProblem> {
     }
     if !link.path().ends_with('/') {
         return Err(LinkProblem::PathNotEndingWithSlash);
+    }
+    if has_encoded_separator(link.path()) {
+        return Err(LinkProblem::EncodedSeparator);
     }
     Ok(link)
 }
@@ -511,6 +519,10 @@ mod tests {
                 "https://example.com/docs/index.html",
                 LinkProblem::PathNotEndingWithSlash,
             ),
+            ("https://example.com/a%2fb/", LinkProblem::EncodedSeparator),
+            ("https://example.com/a%2Fb/", LinkProblem::EncodedSeparator),
+            ("https://example.com/a%5cb/", LinkProblem::EncodedSeparator),
+            ("https://example.com/a%5Cb/", LinkProblem::EncodedSeparator),
         ] {
             let source = manifest_with("links", serde_json::json!({ "docs": address }));
             assert_eq!(
@@ -600,6 +612,10 @@ mod tests {
             (
                 ManifestError::InvalidLink("docs".to_owned(), LinkProblem::PathNotEndingWithSlash),
                 "the link \"docs\" must have a path ending with /".to_owned(),
+            ),
+            (
+                ManifestError::InvalidLink("docs".to_owned(), LinkProblem::EncodedSeparator),
+                "the link \"docs\" must not hold an encoded / or \\ in its path".to_owned(),
             ),
         ] {
             assert_eq!(refusal.to_string(), reason);

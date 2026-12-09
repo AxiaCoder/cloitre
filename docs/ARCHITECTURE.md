@@ -407,7 +407,7 @@ Each widget has a `manifest.json`, read and validated by Rust (`src-tauri/src/wi
 ```
 
 - `commands`: command id to command line, the program first then its arguments. A widget names a command by its id, never by its line.
-- `links`: link id to address prefix: `https://`, a host, an optional port and a path ending with `/`, with no user name or password, query or fragment. A widget may ask to open any address under that prefix: same host, same port, a path that starts with the prefix's path and holds no encoded slash or backslash (`%2f`, `%5c`). `commands` and `links` may be empty or absent.
+- `links`: link id to address prefix: `https://`, a host, an optional port and a path ending with `/` that holds no encoded slash or backslash, with no user name or password, query or fragment. A widget may ask to open any address under that prefix: same host, same port, a path that starts with the prefix's path and holds no encoded slash or backslash (`%2f`, `%5c`). `commands` and `links` may be empty or absent.
 
 A manifest is refused, with the first reason that applies:
 
@@ -416,7 +416,7 @@ A manifest is refused, with the first reason that applies:
 - an id, a command id or a link id that is not a DNS label (1 to 63 lowercase letters, digits or hyphens, not starting or ending with a hyphen; the widget id names the widget's own host): `the widget id "<id>" must be …`, `the command id "<id>" must be …`, `the link id "<id>" must be …`;
 - `name` or `author` empty or only whitespace: `the widget name must not be blank`, `the widget author must not be blank`;
 - a command line with no element: `the command "<id>" has an empty command line`; with an empty element: `the command "<id>" has an empty element in its command line`;
-- a link that is not an `https://` address: `the link "<id>" must be an https:// address`; without a host: `the link "<id>" must have a host`; with a user name or password: `the link "<id>" must not hold a user name or password`; with a query, even empty: `the link "<id>" must not hold a query`; with a fragment, even empty: `the link "<id>" must not hold a fragment`; with a path that does not end with `/`: `the link "<id>" must have a path ending with /`.
+- a link that is not an `https://` address: `the link "<id>" must be an https:// address`; without a host: `the link "<id>" must have a host`; with a user name or password: `the link "<id>" must not hold a user name or password`; with a query, even empty: `the link "<id>" must not hold a query`; with a fragment, even empty: `the link "<id>" must not hold a fragment`; with a path that does not end with `/`: `the link "<id>" must have a path ending with /`; with a path holding an encoded slash or backslash (`%2f`, `%5c`, any case): `the link "<id>" must not hold an encoded / or \ in its path`.
 
 ### Messages
 
