@@ -195,20 +195,56 @@ function startDrawing() {
   }, 100);
 }
 
-/** Waits for the `hello` message carrying the port, then reports the probes through that port only. */
-function waitForHello() {
+/** How often the widget says it is alive, in milliseconds. */
+const ALIVE_INTERVAL_MS = 1000;
+
+/** The messages the request buttons send, by button id. */
+const REQUESTS = {
+  "run-echo": { type: "run", commandId: "echo" },
+  "run-undeclared": { type: "run", commandId: "undeclared" },
+  "open-home": { type: "open", linkId: "home" },
+  "open-undeclared": { type: "open", linkId: "undeclared" },
+  "send-unknown": { type: "exec", command: "anything" },
+};
+
+/** Adds `text` at the top of the list of answers received. */
+function showAnswer(text) {
+  const item = document.createElement("li");
+  item.textContent = text;
+  document.getElementById("answers").prepend(item);
+}
+
+/** Talks through `port`: shows every answer, says alive every second, wires the request buttons, then reports the probes. */
+function start(port) {
   const state = document.getElementById("state");
+  port.onmessage = (event) => {
+    showAnswer(JSON.stringify(event.data));
+  };
+  setInterval(() => {
+    port.postMessage({ type: "alive" });
+  }, ALIVE_INTERVAL_MS);
+  for (const [id, message] of Object.entries(REQUESTS)) {
+    document.getElementById(id).addEventListener("click", () => {
+      port.postMessage(message);
+    });
+  }
+  state.textContent = "Probing";
+  void runProbes().then((results) => {
+    port.postMessage({ type: "probes", results });
+    state.textContent = "Probes sent";
+  });
+}
+
+/** Waits for the `hello` message carrying the port, then talks through that port only. */
+function waitForHello() {
   const onMessage = (event) => {
     const port = event.ports[0];
     if (event.data?.type !== "hello" || port === undefined) {
       return;
     }
     window.removeEventListener("message", onMessage);
-    state.textContent = "Probing";
-    void runProbes().then((results) => {
-      port.postMessage({ type: "probes", results });
-      state.textContent = "Probes sent";
-    });
+    showAnswer(`hello, contract version ${String(event.data.version)}`);
+    start(port);
   };
   window.addEventListener("message", onMessage);
 }

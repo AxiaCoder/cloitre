@@ -14,7 +14,10 @@ use crate::error::AppError;
 pub const MANIFEST_VERSION: u64 = 1;
 
 /// The manifests of the known widgets, embedded in the binary.
-const EMBEDDED_MANIFESTS: &[&str] = &[include_str!("../widget-probe/manifest.json")];
+const EMBEDDED_MANIFESTS: &[&str] = &[
+    include_str!("../widget-probe/probe-a.manifest.json"),
+    include_str!("../widget-probe/probe-b.manifest.json"),
+];
 
 /// A widget manifest as written in its `manifest.json`, before validation.
 #[derive(Debug, Deserialize)]
@@ -237,9 +240,9 @@ mod tests {
         manifest.to_string()
     }
 
-    /// Returns the probe manifest, the one known widget.
+    /// Returns the manifest of the first test widget, `probe-a`.
     fn probe() -> Manifest {
-        parse_manifest(include_str!("../widget-probe/manifest.json")).unwrap()
+        parse_manifest(include_str!("../widget-probe/probe-a.manifest.json")).unwrap()
     }
 
     #[test]
@@ -266,7 +269,11 @@ mod tests {
             parse_manifest(source).unwrap();
         }
         assert_eq!(known_widgets().len(), EMBEDDED_MANIFESTS.len());
-        assert_eq!(probe().id, "probe");
+        let ids: Vec<String> = known_widgets()
+            .into_iter()
+            .map(|widget| widget.id)
+            .collect();
+        assert_eq!(ids, ["probe-a", "probe-b"]);
     }
 
     #[test]
@@ -418,7 +425,7 @@ mod tests {
 
     #[test]
     fn running_an_undeclared_command_is_refused() {
-        let refusal = check_request(&[probe()], "probe", RequestKind::Run, "home").unwrap_err();
+        let refusal = check_request(&[probe()], "probe-a", RequestKind::Run, "home").unwrap_err();
         assert_eq!(refusal, AppError::UndeclaredCommand("home".to_owned()));
         assert_eq!(
             refusal.to_string(),
@@ -428,7 +435,7 @@ mod tests {
 
     #[test]
     fn opening_an_undeclared_link_is_refused() {
-        let refusal = check_request(&[probe()], "probe", RequestKind::Open, "echo").unwrap_err();
+        let refusal = check_request(&[probe()], "probe-a", RequestKind::Open, "echo").unwrap_err();
         assert_eq!(refusal, AppError::UndeclaredLink("echo".to_owned()));
         assert_eq!(refusal.to_string(), "the widget declares no link \"echo\"");
     }
@@ -436,7 +443,7 @@ mod tests {
     #[test]
     fn a_declared_command_or_link_is_refused_as_not_available_yet() {
         for (kind, id) in [(RequestKind::Run, "echo"), (RequestKind::Open, "home")] {
-            let refusal = check_request(&[probe()], "probe", kind, id).unwrap_err();
+            let refusal = check_request(&[probe()], "probe-a", kind, id).unwrap_err();
             assert_eq!(refusal, AppError::WidgetRequestNotAvailable);
             assert_eq!(refusal.to_string(), "not available yet");
         }

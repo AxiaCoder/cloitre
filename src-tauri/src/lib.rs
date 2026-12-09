@@ -506,7 +506,7 @@ mod tests {
         assert_eq!(security["csp"]["frame-src"], "'none'");
         assert_eq!(
             security["devCsp"]["frame-src"],
-            "http://widget.localhost widget:"
+            "http://*.localhost widget:"
         );
         for policy in ["csp", "devCsp"] {
             assert!(security[policy].get("child-src").is_none(), "{policy}");

@@ -381,17 +381,17 @@ In a development build (`pnpm tauri dev`, or `pnpm tauri build --debug`), every 
 
 ## Widgets
 
-A widget is a web page shown in a sandboxed frame. It talks to Cloître through messages only, and may ask for nothing but the commands and links its manifest declares. `src-tauri/src/widgets.rs` and `src/widget-contract.ts` are compiled into development builds only; the contract is not wired to the frame yet.
+A widget is a web page shown in a sandboxed frame. It talks to Cloître through messages only, and may ask for nothing but the commands and links its manifest declares. `src-tauri/src/widgets.rs` and `src/widget-contract.ts` are compiled into development builds only; the test panel of the [widget frame](#widget-frame-development-builds-only) speaks the contract.
 
 ### Manifest
 
-Each widget has a `manifest.json`, read and validated by Rust (`src-tauri/src/widgets.rs`). The known widgets are the manifests embedded in the binary; nothing is read from the disk. Today: `src-tauri/widget-probe/manifest.json` (id `probe`). A test fails when an embedded manifest is invalid; at run time an invalid one is left out.
+Each widget has a `manifest.json`, read and validated by Rust (`src-tauri/src/widgets.rs`). The known widgets are the manifests embedded in the binary; nothing is read from the disk. Today: `src-tauri/widget-probe/probe-a.manifest.json` and `probe-b.manifest.json` (ids `probe-a` and `probe-b`, two test widgets serving the same files). A test fails when an embedded manifest is invalid; at run time an invalid one is left out.
 
 ```json
 {
   "manifestVersion": 1,
-  "id": "probe",
-  "name": "Widget probe",
+  "id": "probe-a",
+  "name": "Widget probe A",
   "author": "Cloître",
   "commands": { "echo": ["cmd", "/c", "echo", "hi"] },
   "links": { "home": "https://example.com/" }
@@ -405,7 +405,7 @@ A manifest is refused, with the first reason that applies:
 
 - not JSON, a field missing or of the wrong type, or a field the format does not define: `the manifest is malformed: <parser message>`;
 - `manifestVersion` other than 1: `manifest version <n> is not supported: expected 1`;
-- an id, a command id or a link id that is not a DNS label (1 to 63 lowercase letters, digits or hyphens, not starting or ending with a hyphen; the widget id will name the widget's own origin): `the widget id "<id>" must be …`, `the command id "<id>" must be …`, `the link id "<id>" must be …`;
+- an id, a command id or a link id that is not a DNS label (1 to 63 lowercase letters, digits or hyphens, not starting or ending with a hyphen; the widget id names the widget's own host): `the widget id "<id>" must be …`, `the command id "<id>" must be …`, `the link id "<id>" must be …`;
 - `name` or `author` empty or only whitespace: `the widget name must not be blank`, `the widget author must not be blank`;
 - a command line with no element: `the command "<id>" has an empty command line`; with an empty element: `the command "<id>" has an empty element in its command line`;
 - a link that is not an `https://` address with a host: `the link "<id>" must be an https:// address with a host`.
@@ -433,11 +433,10 @@ A widget message is refused when it is not an object (`the message is not an obj
 
 A spike: can a third-party widget run in a frame that reaches nothing of the app? `src-tauri/src/widget_frame.rs` is compiled into development builds only.
 
-- **Protocol**: `widget`, registered by `register_uri_scheme_protocol` in a development build only. It serves a closed list of files embedded in the binary from `src-tauri/widget-probe/` (`index.html`, `probe.js`); any other path, `..` included, gets an empty `404`. Nothing is read from the disk. Address: `http://widget.localhost/index.html` on Windows, `widget://localhost/index.html` on macOS and Linux (`convertFileSrc("index.html", "widget")`).
-- **Served CSP**: every answer carries `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; script-src widget: http://widget.localhost; style-src widget: http://widget.localhost; connect-src 'none'; img-src data:; frame-ancestors http://localhost:1420 http://tauri.localhost tauri://localhost; base-uri 'none'; form-action 'none'`.
-- **`?csp=off`**: the same files without the CSP header, to measure what Tauri itself refuses (capabilities, origin checks) without the CSP.
-- **App CSP**: the development CSP allows `frame-src http://widget.localhost widget:`; the release CSP keeps `frame-src 'none'`. No capability grants anything to the frame.
-- **Frame**: `src/widget-frame.ts` loads the page twice, with and without CSP, in iframes with `sandbox="allow-scripts"` and no `allow-same-origin`, so the frame has an opaque origin.
-- **Channel**: once a frame has loaded, the webview posts it `{ type: "hello" }` with a `MessagePort`; both sides then talk through that port only. The widget answers `{ type: "probes", results: [{ name, blocked, detail }] }`; the webview drops any other message.
-- **Probes**: the widget tries the network, the IPC addresses, `__TAURI_INTERNALS__`, `__TAURI__`, the WebView2 and wry message channels, the parent and top documents, storage, cookies, `window.open`, a WebSocket to the dev server and, last, navigating the app page. A probe that succeeds is shown as a leak, in red. Its *Loop* button freezes the frame in an endless loop.
+- **Protocol**: `widget`, registered by `register_uri_scheme_protocol` in a development build only. Each known widget is served under its own host, so each has its own origin: `http://widget.<id>.localhost/` on Windows, `widget://<id>.localhost/` on macOS and Linux (on Windows, wry hands Rust the address as `widget://<id>.localhost/`, so Rust reads the id from the host `<id>.localhost` on every OS). Only an id of a known widget (see [Manifest](#manifest)) with files embedded in the binary is served; the test widgets `probe-a` and `probe-b` serve the files of `src-tauri/widget-probe/` (`index.html`, `probe.js`). Any other path, `..` included, a host without id, an unknown id or another host gets an empty `404`. Nothing is read from the disk, and the query is never read.
+- **Served CSP**: every answer, `404` included, carries `X-Content-Type-Options: nosniff` and the CSP of its widget: `default-src 'none'; script-src http://widget.<id>.localhost widget://<id>.localhost; style-src http://widget.<id>.localhost widget://<id>.localhost; connect-src 'none'; img-src data:; frame-ancestors http://localhost:1420 http://tauri.localhost tauri://localhost; base-uri 'none'; form-action 'none'`. A widget's scripts and styles come from its own host only, never from another widget's. When the host names no known widget, the CSP is the same without `script-src` nor `style-src`, so `default-src 'none'` refuses every script and style. No address serves a file without CSP.
+- **App CSP**: the development CSP allows `frame-src http://*.localhost widget:` (a CSP host accepts a wildcard only on its left, so `http://widget.*.localhost` cannot be written); the release CSP keeps `frame-src 'none'`. No capability grants anything to the frame.
+- **Frame**: `src/widget-frame.ts` shows one column per test widget, its page in an iframe with `sandbox="allow-scripts"` and no `allow-same-origin`, so the frame has an opaque origin. The address is the one `convertFileSrc("index.html", "widget")` gives, with the widget id put in the host (`widgetUrl`).
+- **Channel**: once a frame has first loaded, the webview posts it the contract's `hello` with a `MessagePort`, once only; both sides then talk through that port only. `projectPath` is the folder of the project Rust selects (`project_list`), or an empty string without one; `theme` holds the values on `:root` of `--ink-1`, `--text`, `--line`, `--crit` and `--font-mono`. A message received is read first as `{ type: "probes", results: [{ name, blocked, detail }] }`, a diagnostic of this test panel only, outside the contract; any other goes through the [contract](#messages): a refused message gets its `refused` back, `run` and `open` go to [`widget_request`](#widget_request) and its refusal comes back as `refused`, `alive` updates the time the column shows as when the widget was last alive.
+- **Probes**: the widget tries the network, the IPC addresses, `__TAURI_INTERNALS__`, `__TAURI__`, the WebView2 and wry message channels, the parent and top documents, storage, cookies, `window.open`, a WebSocket to the dev server and, last, navigating the app page. A probe that succeeds is shown as a leak, in red. The widget says `alive` every second and shows every message it receives. Its buttons send `run` of the declared command `echo` and of an undeclared one, `open` of the declared link `home` and of an undeclared one, and a message of unknown type; *Loop* freezes the frame in an endless loop.
 - **Where**: the *Widget test* button of the developer toolbar (Ctrl+Shift+D), present only when Vite serves the page in development (`pnpm tauri dev`).
