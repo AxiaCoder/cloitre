@@ -4,6 +4,7 @@ import {
   clampPanelWidth,
   closePanel,
   columnLayout,
+  DEFAULT_PANEL_WIDTH,
   EMPTY_COLUMN,
   entryOf,
   followList,
@@ -35,6 +36,8 @@ describe("parseWidgetList", () => {
         { status: "ready", name: "X", scope: "global" },
         { status: "refused", name: "X" },
         { status: "other", name: "X", reason: "" },
+        { status: "refused", reason: "the widget scope is missing" },
+        { status: "ready", id: "x", scope: "global" },
         projectA,
       ]),
     ).toEqual([projectA]);
@@ -63,6 +66,15 @@ describe("columnLayout", () => {
     expect(layout.project.map((item) => item.key)).toEqual(["pull-requests"]);
     expect(layout.global).toEqual([]);
   });
+
+  it("leaves a hidden refused widget out by its position key", () => {
+    const layout = columnLayout([refusedD, globalB], new Set(["refused:0"]));
+    expect(layout.global.map((item) => item.key)).toEqual(["clock"]);
+  });
+
+  it("gives an empty column for no widget", () => {
+    expect(columnLayout([], new Set())).toEqual({ project: [], global: [] });
+  });
 });
 
 describe("entryOf", () => {
@@ -85,6 +97,12 @@ describe("toggleWidget", () => {
 
   it("closes with the close button", () => {
     expect(closePanel(toggleWidget(EMPTY_COLUMN, "a")).open).toBeUndefined();
+  });
+
+  it("keeps the hidden widgets when opening or closing", () => {
+    const hidden = setVisibility(EMPTY_COLUMN, "c", true);
+    expect([...toggleWidget(hidden, "a").hidden]).toEqual(["c"]);
+    expect([...closePanel(toggleWidget(hidden, "a")).hidden]).toEqual(["c"]);
   });
 });
 
@@ -118,6 +136,31 @@ describe("followList", () => {
     expect(followList(state, [projectA, refusedD], [projectA, fixed]).open).toBe("fixed");
   });
 
+  it("keeps the open widget by its id when another widget has the same name", () => {
+    const twin: WidgetEntry = { status: "ready", id: "issues-copy", name: "Issues", scope: "global" };
+    const state = toggleWidget(EMPTY_COLUMN, "issues");
+    expect(followList(state, [projectC], [twin, projectC]).open).toBe("issues");
+  });
+
+  it("keeps a closed panel closed", () => {
+    expect(followList(EMPTY_COLUMN, [projectA], [projectA, globalB]).open).toBeUndefined();
+  });
+
+  it("closes the panel when a refused widget is listed again under another name", () => {
+    const state = toggleWidget(EMPTY_COLUMN, "refused:0");
+    expect(followList(state, [refusedD], [projectA]).open).toBeUndefined();
+  });
+
+  it("keeps the open refused widget after Try again when it is still refused at the same place", () => {
+    const state = toggleWidget(EMPTY_COLUMN, "refused:1");
+    expect(followList(state, [projectA, refusedD], [projectA, refusedD]).open).toBe("refused:1");
+  });
+
+  it("keeps hidden widgets that are still listed", () => {
+    const state = setVisibility(setVisibility(EMPTY_COLUMN, "clock", true), "issues", true);
+    expect([...followList(state, [globalB, projectC], [globalB]).hidden]).toEqual(["clock"]);
+  });
+
   it("closes the panel when the open widget is gone, and drops gone hidden widgets", () => {
     const state = setVisibility(toggleWidget(EMPTY_COLUMN, "issues"), "clock", true);
     const next = followList(state, [projectC, globalB], [projectA]);
@@ -138,6 +181,11 @@ describe("widgetsToReload", () => {
   it("reloads nothing when the folder is the same", () => {
     expect(widgetsToReload([projectA, globalB], "/work/one", "/work/one")).toEqual([]);
   });
+
+  it("reloads no global widget, even when the project is closed", () => {
+    expect(widgetsToReload([globalB, refusedD], "/work/one", "")).toEqual([]);
+    expect(widgetsToReload([projectA, globalB], "/work/one", "")).toEqual(["pull-requests"]);
+  });
 });
 
 describe("scopeLabel", () => {
@@ -154,6 +202,8 @@ describe("clampPanelWidth", () => {
     expect(clampPanelWidth(400, 1000)).toBe(400);
     expect(clampPanelWidth(100, 1000)).toBe(MIN_PANEL_WIDTH);
     expect(clampPanelWidth(900, 500)).toBe(500);
+    expect(clampPanelWidth(MIN_PANEL_WIDTH, 1000)).toBe(MIN_PANEL_WIDTH);
+    expect(clampPanelWidth(DEFAULT_PANEL_WIDTH, DEFAULT_PANEL_WIDTH)).toBe(DEFAULT_PANEL_WIDTH);
   });
 
   it("gives way to the terminals when the window is too narrow", () => {

@@ -664,6 +664,30 @@ mod tests {
     }
 
     #[test]
+    fn a_scope_in_another_case_is_refused() {
+        let source = manifest_with("scope", "Project".into());
+        assert_eq!(
+            parse_manifest(&source),
+            Err(ManifestError::UnknownScope("Project".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_null_scope_is_refused_as_missing() {
+        let source = manifest_with("scope", "project".into()).replace("\"project\"", "null");
+        assert_eq!(parse_manifest(&source), Err(ManifestError::MissingScope));
+    }
+
+    #[test]
+    fn a_scope_that_is_not_a_string_is_refused() {
+        let source = manifest_with("scope", 1.into());
+        assert!(matches!(
+            parse_manifest(&source),
+            Err(ManifestError::Malformed(_))
+        ));
+    }
+
+    #[test]
     fn the_embedded_probes_are_one_project_and_one_global_widget() {
         let scopes: Vec<WidgetScope> = known_widgets()
             .into_iter()

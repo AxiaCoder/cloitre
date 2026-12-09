@@ -80,14 +80,6 @@ describe("parseWidgetMessage", () => {
       refused("visibility", "unexpected field height"),
     );
   });
-
-  it("give a global widget a hello without a projectPath key", () => {
-    const theme = { "--background": "#000000" };
-    const hello = helloMessage(undefined, theme);
-    expect("projectPath" in hello).toBe(false);
-    expect(hello).toEqual({ type: "hello", version: CONTRACT_VERSION, theme });
-    expect("projectPath" in helloMessage("/work/sample", theme)).toBe(true);
-  });
 });
 
 describe("outgoing messages", () => {
@@ -110,7 +102,7 @@ describe("outgoing messages", () => {
     });
   });
 
-  it("give a global widget a hello without a projectPath key", () => {
+  it("gives a global widget a hello without a projectPath key", () => {
     const theme = { "--background": "#000000" };
     const hello = helloMessage(undefined, theme);
     expect("projectPath" in hello).toBe(false);
