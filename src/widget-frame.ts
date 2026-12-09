@@ -123,7 +123,7 @@ function frameColumn(variant: FrameVariant): HTMLElement {
   return column;
 }
 
-/** Opens the panel over the page: both frame variants side by side, and a button that closes it. Does nothing while it is open. */
+/** Opens the panel along the right half of the window, both frame variants one above the other, and a button that closes it. Does nothing while it is open. */
 function openPanel(): void {
   if (document.querySelector('[aria-label="Widget test"]') !== null) {
     return;
@@ -132,7 +132,11 @@ function openPanel(): void {
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", "Widget test");
   panel.style.position = "fixed";
-  panel.style.inset = "var(--sp-6)";
+  panel.style.top = "var(--sp-4)";
+  panel.style.right = "var(--sp-4)";
+  panel.style.bottom = "var(--sp-4)";
+  panel.style.width = "50%";
+  panel.style.overflow = "auto";
   panel.style.zIndex = "1000";
   panel.style.display = "flex";
   panel.style.flexDirection = "column";
@@ -150,6 +154,7 @@ function openPanel(): void {
   });
   const columns = document.createElement("div");
   columns.style.display = "flex";
+  columns.style.flexDirection = "column";
   columns.style.gap = "var(--sp-5)";
   columns.style.flex = "1";
   columns.style.minHeight = "0";
