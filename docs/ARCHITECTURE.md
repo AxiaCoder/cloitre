@@ -231,6 +231,14 @@ Keeps the system from sleeping, or lets it sleep again. The webview sends the st
 - **Returns**: nothing, once the thread has applied the state. Does nothing outside Windows.
 - **Refuses**: nothing.
 
+### `widget_request`
+
+Registered in a development build only, like the `recording_*` commands; its `allow-widget-request` permission stays declared and granted in every build. Checks a request of a widget against the manifests of the known widgets (see [Widgets](#widgets)). Nothing is run nor opened yet: every request is refused, a declared one included.
+
+- **Arguments**: `widgetId` (string), `kind` (`"run"` or `"open"`), `id` (string, a command id for `run`, a link id for `open`).
+- **Returns**: nothing; never succeeds yet.
+- **Refuses**: always, with one of these reasons: `no widget with id "<widgetId>"` (no known widget has this id), `the widget declares no command "<id>"` (`run` of a command the manifest does not declare), `the widget declares no link "<id>"` (`open` of a link the manifest does not declare), `not available yet` (the command or link is declared).
+
 ## Projects
 
 The project list belongs to Rust: `pty_spawn` runs only in the folder of a project, so a list the webview could write would make that check circular.
@@ -370,6 +378,56 @@ In a development build (`pnpm tauri dev`, or `pnpm tauri build --debug`), every 
 - **Writing**: buffered (64 KiB), written out when the buffer is full, when a record arrives and the last write-out is at least 500 ms old, at each marker and when the recording closes. Nothing is written out between records: after a quiet spell the buffer can hold output of any age. A crash loses everything still buffered, not only the last record; a marker (`recording_mark`, F9) writes it out at once. The first write error stops the recording for good; the session goes on. A file cut short by a crash may end in the middle of a record: the webview drops that record and says so.
 - **Replay** (webview only): a replay opens its own read-only tab, with no session, in the selected project; no session is stopped. Its screen is reset and its grid no longer follows the window. Output records are written to xterm.js one by one, in their recorded split; each size record is applied to the terminal once the earlier output has been processed. Speeds: instant, or real time with the recorded delays. *Next mark* replays instantly up to the next marker and pauses there. Loading a replay and stopping a replay take turns: each waits for the one before it and ends the replay on screen first. Ending a replay clears the screen and lets the grid follow the window again.
   - **Limits of the verdict.** A size record is written when `pty_resize` arrives, but output chunks already read from the pseudo-terminal and still on their way to the webview were drawn live at the new size, while the replay draws them at the old one. A defect that shows in the first output after a resize and not in the replay is not proof that the pseudo-terminal is at fault. The renderer and the Unicode version are not recorded: replay with the same settings as the live session. A replay draws at the recorded size; a window smaller than that size crops the grid, so replay in a window at least as large.
+
+## Widgets
+
+A widget is a web page shown in a sandboxed frame. It talks to Cloître through messages only, and may ask for nothing but the commands and links its manifest declares. `src-tauri/src/widgets.rs` and `src/widget-contract.ts` are compiled into development builds only; the contract is not wired to the frame yet.
+
+### Manifest
+
+Each widget has a `manifest.json`, read and validated by Rust (`src-tauri/src/widgets.rs`). The known widgets are the manifests embedded in the binary; nothing is read from the disk. Today: `src-tauri/widget-probe/manifest.json` (id `probe`). A test fails when an embedded manifest is invalid; at run time an invalid one is left out.
+
+```json
+{
+  "manifestVersion": 1,
+  "id": "probe",
+  "name": "Widget probe",
+  "author": "Cloître",
+  "commands": { "echo": ["cmd", "/c", "echo", "hi"] },
+  "links": { "home": "https://example.com/" }
+}
+```
+
+- `commands`: command id to command line, the program first then its arguments. A widget names a command by its id, never by its line.
+- `links`: link id to address. `commands` and `links` may be empty or absent.
+
+A manifest is refused, with the first reason that applies:
+
+- not JSON, a field missing or of the wrong type, or a field the format does not define: `the manifest is malformed: <parser message>`;
+- `manifestVersion` other than 1: `manifest version <n> is not supported: expected 1`;
+- an id, a command id or a link id that is not a DNS label (1 to 63 lowercase letters, digits or hyphens, not starting or ending with a hyphen; the widget id will name the widget's own origin): `the widget id "<id>" must be …`, `the command id "<id>" must be …`, `the link id "<id>" must be …`;
+- `name` or `author` empty or only whitespace: `the widget name must not be blank`, `the widget author must not be blank`;
+- a command line with no element: `the command "<id>" has an empty command line`; with an empty element: `the command "<id>" has an empty element in its command line`;
+- a link that is not an `https://` address with a host: `the link "<id>" must be an https:// address with a host`.
+
+### Messages
+
+Contract version 1 (`CONTRACT_VERSION` in `src/widget-contract.ts`). All messages go through the single `MessagePort` given with `hello`.
+
+Cloître to widget:
+
+- `{ type: "hello", version, projectPath, theme }`: first message. `theme` is an object of theme tokens, name to value, both strings.
+- `{ type: "theme", theme }`: the theme changed.
+- `{ type: "result", commandId, exitCode, stdout, stderr }`: outcome of a `run`.
+- `{ type: "refused", request, reason }`: a widget message was refused. `request` is the type of the refused message, or `"unknown"` when it had no known type.
+
+Widget to Cloître:
+
+- `{ type: "run", commandId }`: run a declared command.
+- `{ type: "open", linkId }`: open a declared link.
+- `{ type: "alive" }`: the widget is still responsive. To come: a widget silent for 5 seconds will be considered frozen.
+
+A widget message is refused when it is not an object (`the message is not an object`), has no known type (`unknown message type`), carries a field its type does not define (`unexpected field <name>`), or misses its string field (`missing or invalid field <name>`). Rust checks `run` and `open` again against the manifest through [`widget_request`](#widget_request).
 
 ## Widget frame (development builds only)
 

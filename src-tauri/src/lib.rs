@@ -13,6 +13,8 @@ mod session;
 mod state;
 #[cfg(debug_assertions)]
 mod widget_frame;
+#[cfg(debug_assertions)]
+mod widgets;
 
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, DragDropEvent, Manager, RunEvent, Runtime, Window, WindowEvent};
@@ -216,7 +218,9 @@ pub fn run() {
             commands::tab_activate,
             commands::tab_set_title,
             commands::clipboard_file_paths,
-            commands::keep_awake
+            commands::keep_awake,
+            #[cfg(debug_assertions)]
+            commands::widget_request,
         ])
         .build(context)
         .expect("error while building the app")
@@ -434,6 +438,7 @@ mod tests {
             "allow-tab-set-title",
             "allow-clipboard-file-paths",
             "allow-keep-awake",
+            "allow-widget-request",
             "core:event:allow-listen",
             "core:event:allow-unlisten",
             "updater:allow-check",

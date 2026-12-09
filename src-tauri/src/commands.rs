@@ -180,6 +180,22 @@ pub fn recording_mark(recordings: State<'_, RecordingRegistry>, id: u32) -> Resu
     recordings.mark(id)
 }
 
+/// Checks a request of widget `widget_id` to run the command or open the link
+/// `id` against the manifests of the known widgets. Nothing is run nor opened.
+///
+/// # Errors
+/// Always: the widget is unknown, the command or link is not declared in its
+/// manifest, or the request is declared but not available yet.
+#[cfg(debug_assertions)]
+#[tauri::command]
+pub fn widget_request(
+    widget_id: String,
+    kind: crate::widgets::RequestKind,
+    id: String,
+) -> Result<(), AppError> {
+    crate::widgets::check_request(&crate::widgets::known_widgets(), &widget_id, kind, &id)
+}
+
 /// Returns the file name of the recording of session `id`, or `None` when the
 /// session is not being recorded.
 #[cfg(debug_assertions)]

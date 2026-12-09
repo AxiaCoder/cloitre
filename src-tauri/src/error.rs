@@ -62,6 +62,18 @@ pub enum AppError {
     UnknownMarker(String),
     /// A tab title is too long or holds a control character.
     InvalidTabTitle,
+    /// No known widget has this id.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    UnknownWidget(String),
+    /// The widget's manifest declares no command with this id.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    UndeclaredCommand(String),
+    /// The widget's manifest declares no link with this id.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    UndeclaredLink(String),
+    /// The widget request is declared, but running commands and opening links do not exist yet.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    WidgetRequestNotAvailable,
 }
 
 impl fmt::Display for AppError {
@@ -122,6 +134,10 @@ impl fmt::Display for AppError {
                 "the tab title must be at most {} characters, without control characters",
                 crate::projects::MAX_TAB_TITLE
             ),
+            Self::UnknownWidget(id) => write!(f, "no widget with id {id:?}"),
+            Self::UndeclaredCommand(id) => write!(f, "the widget declares no command {id:?}"),
+            Self::UndeclaredLink(id) => write!(f, "the widget declares no link {id:?}"),
+            Self::WidgetRequestNotAvailable => write!(f, "not available yet"),
         }
     }
 }

@@ -1,0 +1,12 @@
+{
+  "manifestVersion": 1,
+  "id": "probe",
+  "name": "Widget probe",
+  "author": "Cloître",
+  "commands": {
+    "echo": ["cmd", "/c", "echo", "hi"]
+  },
+  "links": {
+    "home": "https://example.com/"
+  }
+}
