@@ -1144,6 +1144,25 @@ button.info:hover {
   font-weight: 600;
 }
 
+.widget-glyph {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  background-color: currentColor;
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-size: contain;
+}
+
+svg.widget-glyph {
+  background: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .widget-label {
   max-width: 100%;
   overflow: hidden;

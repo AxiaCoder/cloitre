@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { FrameEvents, WidgetFrame } from "./widget-frame";
 
-vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: vi.fn(), invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  convertFileSrc: vi.fn((path: string, protocol: string) => `http://${protocol}.localhost/${encodeURIComponent(path)}`),
+  invoke: vi.fn(),
+}));
 
 const frameEvents = new Map<string, FrameEvents>();
 
@@ -37,7 +40,10 @@ describe("mountWidgetPanel", () => {
   beforeEach(async () => {
     frameEvents.clear();
     document.body.replaceChildren();
-    vi.mocked(invoke).mockResolvedValue([{ status: "ready", id: "notes", name: "Notes", scope: "global" }]);
+    vi.mocked(invoke).mockResolvedValue([
+      { status: "ready", id: "notes", name: "Notes and reminders", label: "Notes", icon: "icons/notes.svg", scope: "global" },
+      { status: "refused", name: "Broken widget", reason: "the widget icon is missing" },
+    ]);
     const workspace = document.createElement("div");
     const work = document.createElement("div");
     workspace.append(work);
@@ -46,6 +52,31 @@ describe("mountWidgetPanel", () => {
     await vi.waitFor(() => {
       expect(iconOf("notes")).not.toBeNull();
     });
+  });
+
+  it("shows a ready widget's own icon as a mask in the text color, its label under it", () => {
+    const icon = iconOf("notes");
+    const glyph = icon?.firstElementChild;
+
+    expect(glyph?.tagName).toBe("SPAN");
+    expect(glyph?.className).toBe("widget-glyph");
+    expect((glyph as HTMLElement).style.getPropertyValue("mask-image")).toBe('url("http://widget.notes.localhost/icons/notes.svg")');
+    expect(icon?.lastElementChild?.className).toBe("widget-label");
+    expect(icon?.lastElementChild?.textContent).toBe("Notes");
+    expect(icon?.title).toBe("Notes and reminders");
+  });
+
+  it("shows a refused widget with the app's alert and its name as label", () => {
+    const icon = iconOf("refused:1");
+
+    expect(icon?.firstElementChild?.getAttribute("class")).toBe("widget-glyph widget-alert");
+    expect(icon?.lastElementChild?.textContent).toBe("Broken widget");
+    expect(icon?.title).toBe("Broken widget");
+  });
+
+  it("puts no widget image into the page", () => {
+    expect(document.querySelector(".widget-column img, .widget-column object, .widget-column embed")).toBeNull();
+    expect(document.querySelector(".widget-column [data-widget='notes'] svg")).toBeNull();
   });
 
   it("hides the icon of a widget that asks it", () => {

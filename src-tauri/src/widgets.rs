@@ -13,6 +13,9 @@ use crate::error::AppError;
 /// The only manifest version this build reads.
 pub const MANIFEST_VERSION: u64 = 1;
 
+/// The most Unicode scalar values a widget label may hold.
+pub const MAX_LABEL_CHARS: usize = 8;
+
 /// The manifests of the known widgets, embedded in the binary.
 const EMBEDDED_MANIFESTS: &[&str] = &[
     include_str!("../widget-probe/probe-a.manifest.json"),
@@ -27,6 +30,8 @@ struct RawManifest {
     id: String,
     name: String,
     author: String,
+    label: Option<String>,
+    icon: Option<String>,
     scope: Option<String>,
     #[serde(default)]
     commands: BTreeMap<String, Vec<String>>,
@@ -44,6 +49,10 @@ pub struct Manifest {
     pub name: String,
     /// Author shown to the user, never blank.
     pub author: String,
+    /// Short name shown under the widget's icon: 1 to [`MAX_LABEL_CHARS`] Unicode scalar values, never blank.
+    pub label: String,
+    /// Path of the widget's icon among its served files, without the leading `/`; ends with `.svg`.
+    pub icon: String,
     /// Where the widget lives: in each project, or once for every project.
     pub scope: WidgetScope,
     /// Declared command lines by command id: the program first, then its arguments, none empty.
@@ -82,6 +91,21 @@ pub enum ManifestError {
     BlankName,
     /// `author` is empty or only whitespace.
     BlankAuthor,
+    /// `label` is absent.
+    MissingLabel,
+    /// `label` is empty or only whitespace.
+    BlankLabel,
+    /// `label` holds more than [`MAX_LABEL_CHARS`] Unicode scalar values; carries the value found.
+    LabelTooLong(String),
+    /// `icon` is absent.
+    MissingIcon,
+    /// `icon` is not the path of an `.svg` file; carries the value found.
+    IconNotSvg(String),
+    /// `icon` holds a character outside lowercase ASCII letters, digits, `.`, `_`,
+    /// `-` and `/`; carries the value found.
+    IconInvalidCharacter(String),
+    /// `icon` names no file served for the widget; carries the value found.
+    IconNotServed(String),
     /// `scope` is absent.
     MissingScope,
     /// `scope` is neither `"project"` nor `"global"`; carries the value found.
@@ -144,6 +168,21 @@ impl fmt::Display for ManifestError {
             Self::InvalidLinkId(id) => write!(f, "the link id {id:?} must be {LABEL}"),
             Self::BlankName => write!(f, "the widget name must not be blank"),
             Self::BlankAuthor => write!(f, "the widget author must not be blank"),
+            Self::MissingLabel => write!(f, "the widget label is missing"),
+            Self::BlankLabel => write!(f, "the widget label must not be blank"),
+            Self::LabelTooLong(label) => write!(
+                f,
+                "the widget label {label:?} must be at most {MAX_LABEL_CHARS} characters"
+            ),
+            Self::MissingIcon => write!(f, "the widget icon is missing"),
+            Self::IconNotSvg(icon) => write!(f, "the widget icon {icon:?} must be an .svg file"),
+            Self::IconInvalidCharacter(icon) => write!(
+                f,
+                "the widget icon {icon:?} may hold only lowercase letters, digits, \".\", \"_\", \"-\" and \"/\""
+            ),
+            Self::IconNotServed(icon) => {
+                write!(f, "the widget icon {icon:?} is not a file of the widget")
+            }
             Self::MissingScope => write!(f, "the widget scope is missing"),
             Self::UnknownScope(scope) => write!(
                 f,
@@ -250,6 +289,23 @@ pub fn parse_manifest(source: &str) -> Result<Manifest, ManifestError> {
     if raw.author.trim().is_empty() {
         return Err(ManifestError::BlankAuthor);
     }
+    let label = raw.label.ok_or(ManifestError::MissingLabel)?;
+    if label.trim().is_empty() {
+        return Err(ManifestError::BlankLabel);
+    }
+    if label.chars().count() > MAX_LABEL_CHARS {
+        return Err(ManifestError::LabelTooLong(label));
+    }
+    let icon = raw.icon.ok_or(ManifestError::MissingIcon)?;
+    if icon.len() <= ".svg".len() || !icon.ends_with(".svg") {
+        return Err(ManifestError::IconNotSvg(icon));
+    }
+    let icon_char_allowed = |c: char| {
+        c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-' | '/')
+    };
+    if !icon.chars().all(icon_char_allowed) {
+        return Err(ManifestError::IconInvalidCharacter(icon));
+    }
     let scope = match raw.scope.as_deref() {
         None => return Err(ManifestError::MissingScope),
         Some("project") => WidgetScope::Project,
@@ -281,18 +337,40 @@ pub fn parse_manifest(source: &str) -> Result<Manifest, ManifestError> {
         id: raw.id,
         name: raw.name,
         author: raw.author,
+        label,
+        icon,
         scope,
         commands: raw.commands,
         links,
     })
 }
 
-/// Returns the manifests of the known widgets. An embedded manifest that does
-/// not validate is left out; a test keeps every embedded manifest valid.
+/// Gives the paths, without the leading `/`, of the files served for a widget id;
+/// none for an id that has no files.
+pub type FilesOf = fn(&str) -> Vec<&'static str>;
+
+/// Parses and validates the manifest JSON `source` with [`parse_manifest`], then
+/// checks that its icon is one of the files `files_of` gives for its widget id.
+///
+/// # Errors
+/// The first rule `source` breaks, as a [`ManifestError`];
+/// [`ManifestError::IconNotServed`] when the icon is not a served file.
+pub fn check_manifest(source: &str, files_of: FilesOf) -> Result<Manifest, ManifestError> {
+    let manifest = parse_manifest(source)?;
+    if files_of(&manifest.id).contains(&manifest.icon.as_str()) {
+        Ok(manifest)
+    } else {
+        Err(ManifestError::IconNotServed(manifest.icon))
+    }
+}
+
+/// Returns the manifests of the known widgets, checked against the files the
+/// `widget` protocol serves. An embedded manifest that does not validate is
+/// left out; a test keeps every embedded manifest valid.
 pub fn known_widgets() -> Vec<Manifest> {
     EMBEDDED_MANIFESTS
         .iter()
-        .filter_map(|source| parse_manifest(source).ok())
+        .filter_map(|source| check_manifest(source, crate::widget_frame::served_paths).ok())
         .collect()
 }
 
@@ -309,6 +387,10 @@ pub enum WidgetEntry {
         id: String,
         /// Name from the manifest.
         name: String,
+        /// Label from the manifest, shown under the icon.
+        label: String,
+        /// Icon path from the manifest, a served `.svg` file without the leading `/`.
+        icon: String,
         /// Scope from the manifest.
         scope: WidgetScope,
     },
@@ -322,14 +404,17 @@ pub enum WidgetEntry {
 }
 
 /// Lists the widgets whose manifest JSON are `sources`, in the same order,
-/// each ready or refused with its reason.
-pub fn list_widgets(sources: &[&str]) -> Vec<WidgetEntry> {
+/// each ready or refused with its reason, their icons checked against `files_of`
+/// as [`check_manifest`] does.
+pub fn list_widgets(sources: &[&str], files_of: FilesOf) -> Vec<WidgetEntry> {
     sources
         .iter()
-        .map(|source| match parse_manifest(source) {
+        .map(|source| match check_manifest(source, files_of) {
             Ok(manifest) => WidgetEntry::Ready {
                 id: manifest.id,
                 name: manifest.name,
+                label: manifest.label,
+                icon: manifest.icon,
                 scope: manifest.scope,
             },
             Err(error) => WidgetEntry::Refused {
@@ -352,7 +437,7 @@ fn readable_name(source: &str) -> String {
 
 /// Lists the embedded widgets, each ready or refused with its reason.
 pub fn embedded_widget_list() -> Vec<WidgetEntry> {
-    list_widgets(EMBEDDED_MANIFESTS)
+    list_widgets(EMBEDDED_MANIFESTS, crate::widget_frame::served_paths)
 }
 
 /// What a widget asks Cloître to do.
@@ -429,6 +514,8 @@ mod tests {
             "id": "sample",
             "name": "Sample widget",
             "author": "Example author",
+            "label": "Sample",
+            "icon": "icons/sample.svg",
             "scope": "project",
             "commands": { "build": ["tool", "build"] },
             "links": { "docs": "https://example.com/docs/" }
@@ -439,6 +526,11 @@ mod tests {
             manifest[field] = value;
         }
         manifest.to_string()
+    }
+
+    /// Gives the files served for every widget id in these tests.
+    fn sample_files(_widget_id: &str) -> Vec<&'static str> {
+        vec!["index.html", "icons/sample.svg", "icons/other.svg"]
     }
 
     /// Returns the manifest of the first test widget, `probe-a`.
@@ -452,6 +544,8 @@ mod tests {
         assert_eq!(manifest.id, "sample");
         assert_eq!(manifest.name, "Sample widget");
         assert_eq!(manifest.author, "Example author");
+        assert_eq!(manifest.label, "Sample");
+        assert_eq!(manifest.icon, "icons/sample.svg");
         assert_eq!(manifest.scope, WidgetScope::Project);
         assert_eq!(manifest.commands["build"], ["tool", "build"]);
         assert_eq!(manifest.links["docs"].as_str(), "https://example.com/docs/");
@@ -468,7 +562,7 @@ mod tests {
     #[test]
     fn every_embedded_manifest_is_valid_and_known() {
         for source in EMBEDDED_MANIFESTS {
-            parse_manifest(source).unwrap();
+            check_manifest(source, crate::widget_frame::served_paths).unwrap();
         }
         assert_eq!(known_widgets().len(), EMBEDDED_MANIFESTS.len());
         let ids: Vec<String> = known_widgets()
@@ -662,6 +756,172 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_or_null_label_is_refused() {
+        let absent = manifest_with("label", serde_json::Value::Null);
+        assert_eq!(parse_manifest(&absent), Err(ManifestError::MissingLabel));
+        let mut null: serde_json::Value = serde_json::from_str(&absent).unwrap();
+        null["label"] = serde_json::Value::Null;
+        assert_eq!(
+            parse_manifest(&null.to_string()),
+            Err(ManifestError::MissingLabel)
+        );
+    }
+
+    #[test]
+    fn a_blank_label_is_refused() {
+        for label in ["", "  ", "\t"] {
+            let source = manifest_with("label", label.into());
+            assert_eq!(
+                parse_manifest(&source),
+                Err(ManifestError::BlankLabel),
+                "{label:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_label_longer_than_eight_characters_is_refused() {
+        let nine_emoji = "\u{1F4CA}".repeat(9);
+        for label in ["Dashboard", "abcdefghi", nine_emoji.as_str()] {
+            let source = manifest_with("label", label.into());
+            assert_eq!(
+                parse_manifest(&source),
+                Err(ManifestError::LabelTooLong(label.to_owned())),
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_label_of_one_to_eight_characters_is_accepted_whatever_their_bytes() {
+        let eight_emoji = "\u{1F4CA}".repeat(8);
+        for label in ["A", "Probe AB", eight_emoji.as_str(), "\u{E9}l\u{E9}phant"] {
+            let source = manifest_with("label", label.into());
+            assert_eq!(parse_manifest(&source).unwrap().label, label, "{label}");
+        }
+    }
+
+    #[test]
+    fn a_missing_or_null_icon_is_refused() {
+        let absent = manifest_with("icon", serde_json::Value::Null);
+        assert_eq!(parse_manifest(&absent), Err(ManifestError::MissingIcon));
+        let mut null: serde_json::Value = serde_json::from_str(&absent).unwrap();
+        null["icon"] = serde_json::Value::Null;
+        assert_eq!(
+            parse_manifest(&null.to_string()),
+            Err(ManifestError::MissingIcon)
+        );
+    }
+
+    #[test]
+    fn an_icon_that_is_not_an_svg_file_is_refused() {
+        for icon in ["", "icon.png", "icon.SVG", "icon.svg.png", ".svg", "icons/"] {
+            let source = manifest_with("icon", icon.into());
+            assert_eq!(
+                parse_manifest(&source),
+                Err(ManifestError::IconNotSvg(icon.to_owned())),
+                "{icon}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_icon_with_a_character_outside_lowercase_digits_and_path_marks_is_refused() {
+        for icon in ["my icon.svg", "icône.svg", "Icon.svg", "icons/A.svg", "a%20b.svg"] {
+            let source = manifest_with("icon", icon.into());
+            let reason = parse_manifest(&source)
+                .err()
+                .unwrap_or_else(|| panic!("{icon:?} was accepted"))
+                .to_string();
+            assert_eq!(
+                reason,
+                format!(
+                    "the widget icon \"{icon}\" may hold only lowercase letters, digits, \".\", \"_\", \"-\" and \"/\""
+                ),
+                "{icon}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_icon_of_lowercase_letters_digits_and_path_marks_is_accepted() {
+        for icon in ["icon.svg", "icons/a-b_c.1.svg"] {
+            let source = manifest_with("icon", icon.into());
+            assert_eq!(parse_manifest(&source).unwrap().icon, icon);
+        }
+    }
+
+    #[test]
+    fn an_icon_that_is_not_a_served_file_of_the_widget_is_refused() {
+        for icon in [
+            "missing.svg",
+            "/icons/sample.svg",
+            "icons/../icons/sample.svg",
+        ] {
+            let source = manifest_with("icon", icon.into());
+            assert!(parse_manifest(&source).is_ok(), "{icon}");
+            assert_eq!(
+                check_manifest(&source, sample_files),
+                Err(ManifestError::IconNotServed(icon.to_owned())),
+                "{icon}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_icon_among_the_served_files_is_accepted() {
+        let source = manifest_with("icon", "icons/other.svg".into());
+        assert_eq!(
+            check_manifest(&source, sample_files).unwrap().icon,
+            "icons/other.svg"
+        );
+    }
+
+    #[test]
+    fn an_icon_is_checked_against_the_files_of_its_own_widget() {
+        /// Serves the sample icon for widget `other` only.
+        fn other_files(widget_id: &str) -> Vec<&'static str> {
+            if widget_id == "other" {
+                vec!["icons/sample.svg"]
+            } else {
+                Vec::new()
+            }
+        }
+        let source = manifest_with("id", "sample".into());
+        assert_eq!(
+            check_manifest(&source, other_files),
+            Err(ManifestError::IconNotServed("icons/sample.svg".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_widget_whose_icon_is_not_served_is_listed_refused() {
+        let source = manifest_with("icon", "missing.svg".into());
+        assert_eq!(
+            list_widgets(&[&source], sample_files),
+            [WidgetEntry::Refused {
+                name: "Sample widget".to_owned(),
+                reason: "the widget icon \"missing.svg\" is not a file of the widget".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn every_embedded_probe_has_its_label_and_a_served_icon() {
+        let labels: Vec<(String, String)> = known_widgets()
+            .into_iter()
+            .map(|widget| (widget.label, widget.icon))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("Probe A".to_owned(), "icon.svg".to_owned()),
+                ("Probe B".to_owned(), "icon.svg".to_owned())
+            ]
+        );
+    }
+
+    #[test]
     fn a_manifest_without_scope_is_refused() {
         let source = manifest_with("scope", serde_json::Value::Null);
         assert_eq!(parse_manifest(&source), Err(ManifestError::MissingScope));
@@ -714,11 +974,13 @@ mod tests {
         let ready = manifest_with("scope", "global".into());
         let refused = manifest_with("scope", "team".into());
         assert_eq!(
-            list_widgets(&[&ready, &refused, "not json"]),
+            list_widgets(&[&ready, &refused, "not json"], sample_files),
             [
                 WidgetEntry::Ready {
                     id: "sample".to_owned(),
                     name: "Sample widget".to_owned(),
+                    label: "Sample".to_owned(),
+                    icon: "icons/sample.svg".to_owned(),
                     scope: WidgetScope::Global,
                 },
                 WidgetEntry::Refused {
@@ -749,7 +1011,7 @@ mod tests {
             let mut source: serde_json::Value =
                 serde_json::from_str(&manifest_with("name", name.clone())).unwrap();
             source["manifestVersion"] = 2.into();
-            let listed = list_widgets(&[&source.to_string()]);
+            let listed = list_widgets(&[&source.to_string()], sample_files);
             assert!(
                 matches!(&listed[..], [WidgetEntry::Refused { name, .. }] if name == UNNAMED_WIDGET),
                 "{name}"
@@ -762,6 +1024,8 @@ mod tests {
         let ready = WidgetEntry::Ready {
             id: "probe-a".to_owned(),
             name: "Widget probe A".to_owned(),
+            label: "Probe A".to_owned(),
+            icon: "icon.svg".to_owned(),
             scope: WidgetScope::Project,
         };
         assert_eq!(
@@ -770,6 +1034,8 @@ mod tests {
                 "status": "ready",
                 "id": "probe-a",
                 "name": "Widget probe A",
+                "label": "Probe A",
+                "icon": "icon.svg",
                 "scope": "project"
             })
         );
@@ -827,6 +1093,34 @@ mod tests {
             (
                 ManifestError::BlankAuthor,
                 "the widget author must not be blank".to_owned(),
+            ),
+            (
+                ManifestError::MissingLabel,
+                "the widget label is missing".to_owned(),
+            ),
+            (
+                ManifestError::BlankLabel,
+                "the widget label must not be blank".to_owned(),
+            ),
+            (
+                ManifestError::LabelTooLong("Dashboard".to_owned()),
+                "the widget label \"Dashboard\" must be at most 8 characters".to_owned(),
+            ),
+            (
+                ManifestError::MissingIcon,
+                "the widget icon is missing".to_owned(),
+            ),
+            (
+                ManifestError::IconNotSvg("icon.png".to_owned()),
+                "the widget icon \"icon.png\" must be an .svg file".to_owned(),
+            ),
+            (
+                ManifestError::IconInvalidCharacter("My icon.svg".to_owned()),
+                "the widget icon \"My icon.svg\" may hold only lowercase letters, digits, \".\", \"_\", \"-\" and \"/\"".to_owned(),
+            ),
+            (
+                ManifestError::IconNotServed("missing.svg".to_owned()),
+                "the widget icon \"missing.svg\" is not a file of the widget".to_owned(),
             ),
             (
                 ManifestError::MissingScope,
@@ -1126,9 +1420,11 @@ mod tests {
         assert!(lib.contains("#[cfg(debug_assertions)]\n            commands::widget_request,"));
         assert!(lib.contains("#[cfg(debug_assertions)]\n            commands::widget_list,"));
         let commands = include_str!("commands.rs").replace("\r\n", "\n");
-        assert!(commands.contains(
-            "#[cfg(debug_assertions)]\n#[tauri::command]\npub async fn widget_request("
-        ));
+        assert!(
+            commands.contains(
+                "#[cfg(debug_assertions)]\n#[tauri::command]\npub async fn widget_request("
+            )
+        );
         assert!(
             commands.contains("#[cfg(debug_assertions)]\n#[tauri::command]\npub fn widget_list(")
         );

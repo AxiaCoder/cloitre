@@ -546,6 +546,26 @@ mod tests {
     }
 
     #[test]
+    fn dev_csp_loads_images_from_the_hosts_of_the_known_widgets_and_release_csp_does_not() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let security = &config["app"]["security"];
+        assert_eq!(security["csp"]["img-src"], "'self'");
+        let img_src = security["devCsp"]["img-src"]
+            .as_str()
+            .expect("devCsp has an img-src");
+        let mut sources: Vec<&str> = img_src.split_whitespace().collect();
+        sources.sort_unstable();
+        let mut expected: Vec<String> = widgets::known_widgets()
+            .iter()
+            .map(|widget| format!("http://widget.{}.localhost", widget.id))
+            .chain(["'self'".to_owned(), "widget:".to_owned()])
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(sources, expected);
+    }
+
+    #[test]
     fn only_a_development_build_compiles_and_registers_the_widget_protocol() {
         let source = include_str!("lib.rs").replace("\r\n", "\n");
         assert!(source.contains("#[cfg(debug_assertions)]\nmod widget_frame;"));

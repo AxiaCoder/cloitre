@@ -2,6 +2,8 @@
   "manifestVersion": 1,
   "id": "probe-a",
   "name": "Widget probe A",
+  "label": "Probe A",
+  "icon": "icon.svg",
   "scope": "project",
   "author": "Cloître",
   "commands": {

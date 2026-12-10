@@ -3,7 +3,7 @@ export type WidgetScope = "project" | "global";
 
 /** A widget as the `widget_list` command gives it: ready to run, or refused with the reason. */
 export type WidgetEntry =
-  | { status: "ready"; id: string; name: string; scope: WidgetScope }
+  | { status: "ready"; id: string; name: string; label: string; icon: string; scope: WidgetScope }
   | { status: "refused"; name: string; reason: string };
 
 /** An icon of the widgets column. */
@@ -11,8 +11,8 @@ export interface ColumnItem {
   /** The widget id for a ready widget, `refused:<index in the list>` for a refused one. */
   key: string;
   name: string;
-  /** The first letter of the name, upper-cased: the icon. */
-  initial: string;
+  /** The text under the icon: the manifest's label for a ready widget, its name for a refused one. */
+  label: string;
   entry: WidgetEntry;
 }
 
@@ -50,7 +50,12 @@ function isWidgetEntry(value: unknown): value is WidgetEntry {
     return false;
   }
   if (entry.status === "ready") {
-    return typeof entry.id === "string" && (entry.scope === "project" || entry.scope === "global");
+    return (
+      typeof entry.id === "string" &&
+      typeof entry.label === "string" &&
+      typeof entry.icon === "string" &&
+      (entry.scope === "project" || entry.scope === "global")
+    );
   }
   return entry.status === "refused" && typeof entry.reason === "string";
 }
@@ -60,12 +65,6 @@ export function parseWidgetList(data: unknown): WidgetEntry[] {
   return Array.isArray(data) ? data.filter(isWidgetEntry) : [];
 }
 
-/** The icon of a widget named `name`: its first letter, upper-cased, or `?` when the name is empty. */
-export function initialOf(name: string): string {
-  const first = name.trim().codePointAt(0);
-  return first === undefined ? "?" : String.fromCodePoint(first).toUpperCase();
-}
-
 /** The column key of entry `entry`, found at position `index` of the list: its id when ready, `refused:<index>` otherwise. */
 export function widgetKey(entry: WidgetEntry, index: number): string {
   return entry.status === "ready" ? entry.id : `refused:${String(index)}`;
@@ -73,7 +72,12 @@ export function widgetKey(entry: WidgetEntry, index: number): string {
 
 /** The column items of `entries`, in list order, with their keys. */
 function itemsOf(entries: readonly WidgetEntry[]): ColumnItem[] {
-  return entries.map((entry, index) => ({ key: widgetKey(entry, index), name: entry.name, initial: initialOf(entry.name), entry }));
+  return entries.map((entry, index) => ({
+    key: widgetKey(entry, index),
+    name: entry.name,
+    label: entry.status === "ready" ? entry.label : entry.name,
+    entry,
+  }));
 }
 
 /** The entry of `entries` whose column key is `key`, if any. */

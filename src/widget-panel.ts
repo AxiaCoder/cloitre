@@ -19,7 +19,7 @@ import {
   type ColumnState,
   type WidgetEntry,
 } from "./widget-column";
-import { createWidgetFrame, type FrameStatus, type WidgetFrame } from "./widget-frame";
+import { createWidgetFrame, widgetFileUrl, type FrameStatus, type WidgetFrame } from "./widget-frame";
 
 /** The project whose widgets the column shows: its name and folder. */
 export interface ShownProject {
@@ -39,7 +39,7 @@ interface FrameRecord {
   status: FrameStatus;
 }
 
-/** The SVG namespace, for the close button's cross. */
+/** The SVG namespace, for the close button's cross and the refused widget's alert. */
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 /** Creates a button of class `className` holding `children`. */
@@ -68,6 +68,33 @@ function crossIcon(): SVGSVGElement {
   path.setAttribute("d", "M6 6l12 12M18 6L6 18");
   svg.append(path);
   return svg;
+}
+
+/** The alert drawn in the column for a refused widget, in the text color. */
+function alertIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "widget-glyph widget-alert");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", "M12 3L2 21h20L12 3zM12 10v5M12 17.5v.5");
+  svg.append(path);
+  return svg;
+}
+
+/**
+ * The glyph of `item` in the column: the widget's own `.svg` icon as a mask
+ * painted in the text color, so the widget's SVG never enters the page, or
+ * the alert for a refused widget.
+ */
+function glyphOf(item: ColumnItem): Element {
+  if (item.entry.status === "refused") {
+    return alertIcon();
+  }
+  const glyph = textElement("span", "widget-glyph");
+  glyph.setAttribute("aria-hidden", "true");
+  glyph.style.setProperty("mask-image", `url("${widgetFileUrl(item.entry.id, item.entry.icon)}")`);
+  return glyph;
 }
 
 /**
@@ -228,7 +255,7 @@ class WidgetPanel implements WidgetPanelHandle {
 
   /** The column button of `item`, pressed when its widget is open. */
   private icon(item: ColumnItem): HTMLButtonElement {
-    const icon = button("widget-icon", textElement("span", "widget-initial", item.initial), textElement("span", "widget-label", item.name));
+    const icon = button("widget-icon", glyphOf(item), textElement("span", "widget-label", item.label));
     icon.dataset.widget = item.key;
     icon.title = item.name;
     icon.setAttribute("aria-pressed", String(this.column.open === item.key));
