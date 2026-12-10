@@ -512,7 +512,7 @@ mod tests {
         let tool = touch(dir.path(), "tool.exe");
         assert_eq!(
             resolve_program("tool", Some(dir.path().as_os_str())),
-            Ok(tool)
+            Ok(dunce::canonicalize(tool).unwrap())
         );
     }
 
