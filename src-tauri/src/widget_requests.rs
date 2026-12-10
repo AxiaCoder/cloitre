@@ -122,7 +122,7 @@ pub fn resolve_program(name: &str, path: Option<&OsStr>) -> Result<PathBuf, AppE
     #[cfg(not(windows))]
     {
         if is_batch_file(&found) {
-            return Err(AppError::ProgramNotExe(name.to_owned()));
+            return Err(AppError::BatchProgramRefused(name.to_owned()));
         }
         Ok(found)
     }
@@ -485,6 +485,24 @@ mod tests {
             resolve_program("tool", None),
             Err(AppError::ProgramNotFound("tool".to_owned()))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_found_as_a_batch_file_is_refused_off_windows() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["tool.cmd", "other.BAT"] {
+            let path = dir.path().join(file);
+            std::fs::write(&path, "").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let refusal = resolve_program(file, Some(dir.path().as_os_str())).unwrap_err();
+            assert_eq!(refusal, AppError::BatchProgramRefused(file.to_owned()));
+            assert_eq!(
+                refusal.to_string(),
+                format!("the program {file:?} is a .cmd or .bat file, which Cloître does not run")
+            );
+        }
     }
 
     #[cfg(not(windows))]
