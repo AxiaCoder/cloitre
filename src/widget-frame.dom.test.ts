@@ -199,3 +199,70 @@ describe("createWidgetFrame", () => {
     expect(loadings).toBe(3);
   });
 });
+
+describe("createWidgetFrame requests", () => {
+  /** Loads a frame of widget `probe-a` for `projectPath` and returns the port handed to it. */
+  function greet(frame: WidgetFrame, projectPath: string | undefined): MessagePort {
+    frame.load(projectPath);
+    const iframe = frame.element.querySelector("iframe");
+    if (iframe?.contentWindow == null) {
+      throw new Error("the frame has no window");
+    }
+    const post = vi.spyOn(iframe.contentWindow, "postMessage").mockImplementation(() => undefined);
+    iframe.dispatchEvent(new Event("load"));
+    const transfer: unknown = (post.mock.calls[0] as unknown[] | undefined)?.[2];
+    if (!Array.isArray(transfer) || !(transfer[0] instanceof MessagePort)) {
+      throw new Error("no port was handed to the frame");
+    }
+    return transfer[0];
+  }
+
+  let frame: WidgetFrame;
+  let port: MessagePort | undefined;
+
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue({ exitCode: 0, stdout: "ok", stderr: "" });
+    frame = createWidgetFrame("probe-a", "Probe", { status: () => undefined, visibility: () => undefined, loading: () => undefined });
+    document.body.append(frame.element);
+  });
+
+  afterEach(() => {
+    port?.close();
+    frame.dispose();
+  });
+
+  it("sends a run to Rust with the project the frame was loaded for", async () => {
+    port = greet(frame, "/projects/demo");
+    port.postMessage({ type: "run", commandId: "echo" });
+
+    await vi.waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("widget_request", {
+        widgetId: "probe-a",
+        kind: "run",
+        id: "echo",
+        url: undefined,
+        projectPath: "/projects/demo",
+      });
+    });
+  });
+
+  it("sends the project of the latest load, not of an earlier one", async () => {
+    greet(frame, "/projects/old").close();
+    port = greet(frame, "/projects/new");
+    port.postMessage({ type: "run", commandId: "echo" });
+
+    await vi.waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("widget_request", expect.objectContaining({ projectPath: "/projects/new" }));
+    });
+  });
+
+  it("sends no project for a global widget", async () => {
+    port = greet(frame, undefined);
+    port.postMessage({ type: "run", commandId: "echo" });
+
+    await vi.waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("widget_request", expect.objectContaining({ kind: "run", projectPath: undefined }));
+    });
+  });
+});

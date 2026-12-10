@@ -419,6 +419,95 @@ mod tests {
         assert!(running.claim("probe-a").is_ok());
     }
 
+    #[test]
+    fn a_command_is_stopped_after_20_seconds_and_keeps_1_mib_of_each_output() {
+        assert_eq!(TIME_LIMIT, Duration::from_secs(20));
+        assert_eq!(OUTPUT_LIMIT, 1_048_576);
+    }
+
+    #[test]
+    fn stderr_is_cut_at_the_limit_on_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = env::var_os("PATH");
+        let (program, args) = if cfg!(windows) {
+            let args = ["/c", "echo helloworld 1>&2 & echo ab"]
+                .map(str::to_owned)
+                .to_vec();
+            (resolve_program("cmd", path.as_deref()).unwrap(), args)
+        } else {
+            let args = ["-c", "echo helloworld 1>&2; echo ab"]
+                .map(str::to_owned)
+                .to_vec();
+            (resolve_program("sh", path.as_deref()).unwrap(), args)
+        };
+        let output = run(command_for(&program, &args, dir.path()), TIME_LIMIT, 4).unwrap();
+        assert_eq!(output.stderr, "hell");
+        assert_eq!(output.stdout.trim_end(), "ab");
+    }
+
+    #[test]
+    fn a_command_whose_outputs_stay_open_past_the_time_limit_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = env::var_os("PATH");
+        let (program, args) = if cfg!(windows) {
+            let args = ["/c", "start", "/b", "ping", "-n", "5", "127.0.0.1"]
+                .map(str::to_owned)
+                .to_vec();
+            (resolve_program("cmd", path.as_deref()).unwrap(), args)
+        } else {
+            let args = ["-c", "sleep 5 &"].map(str::to_owned).to_vec();
+            (resolve_program("sh", path.as_deref()).unwrap(), args)
+        };
+        let limit = Duration::from_millis(500);
+        let started = Instant::now();
+        let refusal = run(
+            command_for(&program, &args, dir.path()),
+            limit,
+            OUTPUT_LIMIT,
+        )
+        .unwrap_err();
+        assert_eq!(refusal, AppError::CommandTimedOut(limit));
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_declared_line_runs_its_program_with_its_arguments_in_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dunce::canonicalize(dir.path()).unwrap();
+        let line = if cfg!(windows) {
+            ["cmd", "/c", "cd"].map(str::to_owned).to_vec()
+        } else {
+            ["pwd"].map(str::to_owned).to_vec()
+        };
+        let output = run_declared(&line, &folder).unwrap();
+        assert_eq!(output.exit_code, 0);
+        assert_eq!(
+            dunce::canonicalize(output.stdout.trim_end()).unwrap(),
+            folder
+        );
+    }
+
+    #[test]
+    fn an_empty_declared_line_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            run_declared(&[], dir.path()),
+            Err(AppError::CommandFailed(
+                "the command line is empty".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_declared_program_not_on_the_path_is_refused_before_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = ["no-such-tool-cloitre", "x"].map(str::to_owned);
+        assert_eq!(
+            run_declared(&line, dir.path()),
+            Err(AppError::ProgramNotFound("no-such-tool-cloitre".to_owned()))
+        );
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn opening_is_refused_off_windows() {
