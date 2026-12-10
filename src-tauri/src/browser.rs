@@ -142,6 +142,15 @@ fn send_to_app(_url: &str) -> bool {
     false
 }
 
+/// Starts the opener of the checked web URL `url` without waiting for it.
+///
+/// # Errors
+/// The system folder cannot be found, or the opener cannot be started.
+#[cfg(all(windows, debug_assertions))]
+pub fn open_detached(url: &str) -> std::io::Result<()> {
+    windows::open_detached(url)
+}
+
 /// Opens `url` inside the caller's job and returns the opener's exit code, or
 /// 1 when it cannot be started.
 #[cfg(windows)]

@@ -180,30 +180,50 @@ pub fn recording_mark(recordings: State<'_, RecordingRegistry>, id: u32) -> Resu
     recordings.mark(id)
 }
 
-/// Checks a request of widget `widget_id` to run the command `id`, or to open
-/// address `url` under the link `id`, against the manifests of the known
-/// widgets. `url` is required for `open` and ignored for `run`. Nothing is run
-/// nor opened.
+/// Carries out a request of widget `widget_id`, checked against the manifests
+/// of the known widgets: `run` runs the command line its manifest declares
+/// under `id`, in the registered project folder `project_path`, and returns its
+/// outcome; `open` opens the parsed address `url` under the link `id` in the
+/// default browser and returns `None`. `url` is ignored for `run`,
+/// `project_path` for `open`.
 ///
 /// # Errors
-/// Always: the widget is unknown, the command or link is not declared in its
-/// manifest, the address is missing or outside the link, or the request is
-/// declared but not available yet.
+/// The refusals of [`crate::widgets::check_request`];
+/// [`AppError::NoProjectToRun`] when `project_path` is missing or empty; the
+/// errors of [`ProjectStore::project_folder`]; a command of the same widget
+/// still running; the errors of [`crate::widget_requests::run_declared`] and
+/// [`crate::widget_requests::open_address`].
 #[cfg(debug_assertions)]
-#[tauri::command]
+#[tauri::command(async)]
 pub fn widget_request(
+    projects: State<'_, ProjectStore>,
+    running: State<'_, crate::widget_requests::RunningWidgets>,
     widget_id: String,
     kind: crate::widgets::RequestKind,
     id: String,
     url: Option<String>,
-) -> Result<(), AppError> {
-    crate::widgets::check_request(
+    project_path: Option<String>,
+) -> Result<Option<crate::widget_requests::RunOutput>, AppError> {
+    let approved = crate::widgets::check_request(
         &crate::widgets::known_widgets(),
         &widget_id,
         kind,
         &id,
         url.as_deref(),
-    )
+    )?;
+    match approved {
+        crate::widgets::Approved::Run(line) => {
+            let raw = project_path
+                .filter(|path| !path.is_empty())
+                .ok_or(AppError::NoProjectToRun)?;
+            let folder = projects.project_folder(&raw)?;
+            let _claim = running.claim(&widget_id)?;
+            crate::widget_requests::run_declared(&line, &folder).map(Some)
+        }
+        crate::widgets::Approved::Open(address) => {
+            crate::widget_requests::open_address(&address).map(|()| None)
+        }
+    }
 }
 
 /// Lists the known widgets in the order of their embedded manifests: each one

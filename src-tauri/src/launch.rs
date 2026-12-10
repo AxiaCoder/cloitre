@@ -36,8 +36,7 @@ pub fn tab_id(value: u32) -> Result<NonZeroU32, AppError> {
 /// # Errors
 /// [`AppError::ClaudeNotFound`] with `fallbacks` when nothing is found.
 pub fn find_claude(path: Option<&OsStr>, fallbacks: &[PathBuf]) -> Result<PathBuf, AppError> {
-    let on_path = path.and_then(|path| which::which_in_global("claude", Some(path)).ok()?.next());
-    on_path
+    find_on_path("claude", path)
         .or_else(|| {
             fallbacks
                 .iter()
@@ -45,6 +44,14 @@ pub fn find_claude(path: Option<&OsStr>, fallbacks: &[PathBuf]) -> Result<PathBu
                 .cloned()
         })
         .ok_or_else(|| AppError::ClaudeNotFound(fallbacks.to_vec()))
+}
+
+/// Finds the program `name` on the `path` list (a `PATH` value), as
+/// [`find_claude`] does, without any fallback location. `None` finds nothing.
+///
+/// On Windows only names with a `PATHEXT` extension are accepted.
+pub fn find_on_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
+    path.and_then(|path| which::which_in_global(name, Some(path)).ok()?.next())
 }
 
 /// Lists where the official installers put `claude`, in the order they are tried

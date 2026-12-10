@@ -208,12 +208,12 @@ fn parse_link(address: &str) -> Result<url::Url, LinkProblem> {
     Ok(link)
 }
 
-/// Tells whether `address` parses as an `https://` URL on the host and port of
-/// link prefix `link`, without user info, with a path under the path of `link`
-/// and holding no encoded slash or backslash.
+/// Parses `address` and returns it when it is an `https://` URL on the host and
+/// port of link prefix `link`, without user info, with a path under the path of
+/// `link` and holding no encoded slash or backslash; `None` otherwise.
 /// Both are compared after parsing, so `..` and `%2e` segments are resolved first.
-fn is_under_link(address: &str, link: &url::Url) -> bool {
-    url::Url::parse(address).is_ok_and(|target| {
+fn under_link(address: &str, link: &url::Url) -> Option<url::Url> {
+    url::Url::parse(address).ok().filter(|target| {
         target.scheme() == "https"
             && target.host_str().is_some()
             && target.host_str() == link.host_str()
@@ -365,42 +365,55 @@ pub enum RequestKind {
     Open,
 }
 
+/// What an allowed widget request does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Approved {
+    /// Runs this command line of the manifest: the program, then its arguments.
+    Run(Vec<String>),
+    /// Opens this address: the parsed URL as it serializes, never the address received.
+    Open(String),
+}
+
 /// Checks a request of widget `widget_id` to run command `id`, or to open
-/// address `url` under link `id`, against the manifests in `widgets`. `url` is
-/// required for [`RequestKind::Open`] and ignored for [`RequestKind::Run`].
+/// address `url` under link `id`, against the manifests in `widgets`, and
+/// returns what to do. `url` is required for [`RequestKind::Open`] and ignored
+/// for [`RequestKind::Run`]: the command line comes from the manifest alone.
 ///
 /// # Errors
-/// Always refuses: [`AppError::UnknownWidget`], [`AppError::UndeclaredCommand`],
-/// [`AppError::UndeclaredLink`] or [`AppError::AddressOutsideLink`] (`url` missing
-/// or not under the link) when the manifest does not allow the request,
-/// [`AppError::WidgetRequestNotAvailable`] when it does, since nothing is run nor
-/// opened yet.
+/// [`AppError::UnknownWidget`]; [`AppError::UndeclaredCommand`];
+/// [`AppError::NoProjectToRun`] for a command of a global widget;
+/// [`AppError::UndeclaredLink`]; [`AppError::AddressOutsideLink`] when `url` is
+/// missing or not under the link.
 pub fn check_request(
     widgets: &[Manifest],
     widget_id: &str,
     kind: RequestKind,
     id: &str,
     url: Option<&str>,
-) -> Result<(), AppError> {
+) -> Result<Approved, AppError> {
     let widget = widgets
         .iter()
         .find(|widget| widget.id == widget_id)
         .ok_or_else(|| AppError::UnknownWidget(widget_id.to_owned()))?;
     match kind {
-        RequestKind::Run if !widget.commands.contains_key(id) => {
-            Err(AppError::UndeclaredCommand(id.to_owned()))
+        RequestKind::Run => {
+            let line = widget
+                .commands
+                .get(id)
+                .ok_or_else(|| AppError::UndeclaredCommand(id.to_owned()))?;
+            match widget.scope {
+                WidgetScope::Project => Ok(Approved::Run(line.clone())),
+                WidgetScope::Global => Err(AppError::NoProjectToRun),
+            }
         }
-        RequestKind::Run => Err(AppError::WidgetRequestNotAvailable),
         RequestKind::Open => {
             let link = widget
                 .links
                 .get(id)
                 .ok_or_else(|| AppError::UndeclaredLink(id.to_owned()))?;
-            if url.is_some_and(|address| is_under_link(address, link)) {
-                Err(AppError::WidgetRequestNotAvailable)
-            } else {
-                Err(AppError::AddressOutsideLink(id.to_owned()))
-            }
+            url.and_then(|address| under_link(address, link))
+                .map(|target| Approved::Open(target.as_str().to_owned()))
+                .ok_or_else(|| AppError::AddressOutsideLink(id.to_owned()))
         }
     }
 }
@@ -898,20 +911,56 @@ mod tests {
     }
 
     #[test]
-    fn a_declared_command_or_link_is_refused_as_not_available_yet() {
-        for (kind, id, url) in [
-            (RequestKind::Run, "echo", None),
-            (RequestKind::Open, "home", Some("https://example.com/")),
+    fn a_declared_command_runs_exactly_its_manifest_line() {
+        assert_eq!(
+            check_request(&[probe()], "probe-a", RequestKind::Run, "echo", None),
+            Ok(Approved::Run(vec![
+                "cmd".to_owned(),
+                "/c".to_owned(),
+                "echo".to_owned(),
+                "hi".to_owned()
+            ]))
+        );
+    }
+
+    #[test]
+    fn a_command_of_a_global_widget_is_refused() {
+        let global = parse_manifest(include_str!("../widget-probe/probe-b.manifest.json")).unwrap();
+        let refusal =
+            check_request(&[global], "probe-b", RequestKind::Run, "echo", None).unwrap_err();
+        assert_eq!(refusal, AppError::NoProjectToRun);
+    }
+
+    #[test]
+    fn a_declared_link_opens_the_parsed_address() {
+        for (url, opened) in [
+            ("https://example.com/", "https://example.com/"),
             (
-                RequestKind::Open,
-                "home",
-                Some("https://example.com/widgets/probe?tab=1#top"),
+                "https://example.com/widgets/probe?tab=1#top",
+                "https://example.com/widgets/probe?tab=1#top",
             ),
+            ("https://EXAMPLE.com:443/a", "https://example.com/a"),
         ] {
-            let refusal = check_request(&[probe()], "probe-a", kind, id, url).unwrap_err();
-            assert_eq!(refusal, AppError::WidgetRequestNotAvailable);
-            assert_eq!(refusal.to_string(), "not available yet");
+            assert_eq!(
+                check_request(&[probe()], "probe-a", RequestKind::Open, "home", Some(url)),
+                Ok(Approved::Open(opened.to_owned())),
+                "{url}"
+            );
         }
+    }
+
+    #[test]
+    fn the_address_opened_is_the_parsed_one_not_the_one_received() {
+        assert_eq!(
+            check_request(
+                &[widget_with_link("https://github.com/")],
+                "sample",
+                RequestKind::Open,
+                "code",
+                Some("https://github.com/a/../b/"),
+            ),
+            Ok(Approved::Open("https://github.com/b/".to_owned()))
+        );
     }
 
     /// Returns a widget whose link `code` is the prefix `prefix`.
@@ -920,8 +969,9 @@ mod tests {
         parse_manifest(&source).unwrap()
     }
 
-    /// Checks opening `url` under link `code` of a widget whose link `code` is `prefix`.
-    fn open(prefix: &str, url: Option<&str>) -> AppError {
+    /// Checks opening `url` under link `code` of a widget whose link `code` is
+    /// `prefix`: the refusal, or `None` when the address is allowed.
+    fn open(prefix: &str, url: Option<&str>) -> Option<AppError> {
         check_request(
             &[widget_with_link(prefix)],
             "sample",
@@ -929,11 +979,11 @@ mod tests {
             "code",
             url,
         )
-        .unwrap_err()
+        .err()
     }
 
     #[test]
-    fn an_address_under_the_link_is_refused_as_not_available_yet() {
+    fn an_address_under_the_link_is_allowed() {
         for url in [
             "https://github.com/org/",
             "https://github.com/org/repo/issues",
@@ -942,11 +992,7 @@ mod tests {
             "https://github.com/org/a/../repo/",
             "https://github.com/org/repo?q=1#top",
         ] {
-            assert_eq!(
-                open("https://github.com/org/", Some(url)),
-                AppError::WidgetRequestNotAvailable,
-                "{url}"
-            );
+            assert_eq!(open("https://github.com/org/", Some(url)), None, "{url}");
         }
     }
 
@@ -973,7 +1019,7 @@ mod tests {
             "github.com/org/",
             "",
         ] {
-            let refusal = open("https://github.com/org/", Some(url));
+            let refusal = open("https://github.com/org/", Some(url)).unwrap();
             assert_eq!(
                 refusal,
                 AppError::AddressOutsideLink("code".to_owned()),
@@ -989,17 +1035,14 @@ mod tests {
     #[test]
     fn an_address_outside_a_link_with_a_port_is_refused() {
         let prefix = "https://example.com:8443/docs/";
-        assert_eq!(
-            open(prefix, Some("https://example.com:8443/docs/a")),
-            AppError::WidgetRequestNotAvailable
-        );
+        assert_eq!(open(prefix, Some("https://example.com:8443/docs/a")), None);
         for url in [
             "https://example.com/docs/a",
             "https://example.com:9443/docs/a",
         ] {
             assert_eq!(
                 open(prefix, Some(url)),
-                AppError::AddressOutsideLink("code".to_owned()),
+                Some(AppError::AddressOutsideLink("code".to_owned())),
                 "{url}"
             );
         }
@@ -1009,7 +1052,7 @@ mod tests {
     fn opening_a_link_without_an_address_is_refused() {
         assert_eq!(
             open("https://github.com/org/", None),
-            AppError::AddressOutsideLink("code".to_owned())
+            Some(AppError::AddressOutsideLink("code".to_owned()))
         );
     }
 
@@ -1020,7 +1063,7 @@ mod tests {
                 "https://github.com/org/",
                 Some("https://github.com\\org\\repo")
             ),
-            AppError::WidgetRequestNotAvailable
+            None
         );
         for url in [
             "https://github.com/org\\..\\other/",
@@ -1028,7 +1071,7 @@ mod tests {
         ] {
             assert_eq!(
                 open("https://github.com/org/", Some(url)),
-                AppError::AddressOutsideLink("code".to_owned()),
+                Some(AppError::AddressOutsideLink("code".to_owned())),
                 "{url}"
             );
         }
@@ -1040,26 +1083,18 @@ mod tests {
             "https://github.com/org/repo?next=%2Fother",
             "https://github.com/org/repo#%5Cother",
         ] {
-            assert_eq!(
-                open("https://github.com/org/", Some(url)),
-                AppError::WidgetRequestNotAvailable,
-                "{url}"
-            );
+            assert_eq!(open("https://github.com/org/", Some(url)), None, "{url}");
         }
     }
 
     #[test]
     fn a_link_on_the_root_path_allows_every_path_of_its_host_only() {
         for url in ["https://example.com/", "https://example.com/any/path"] {
-            assert_eq!(
-                open("https://example.com", Some(url)),
-                AppError::WidgetRequestNotAvailable,
-                "{url}"
-            );
+            assert_eq!(open("https://example.com", Some(url)), None, "{url}");
         }
         assert_eq!(
             open("https://example.com", Some("https://other.example.com/")),
-            AppError::AddressOutsideLink("code".to_owned())
+            Some(AppError::AddressOutsideLink("code".to_owned()))
         );
     }
 
@@ -1072,9 +1107,8 @@ mod tests {
                 RequestKind::Run,
                 "echo",
                 Some("https://evil.example/")
-            )
-            .unwrap_err(),
-            AppError::WidgetRequestNotAvailable
+            ),
+            check_request(&[probe()], "probe-a", RequestKind::Run, "echo", None)
         );
     }
 
@@ -1092,10 +1126,9 @@ mod tests {
         assert!(lib.contains("#[cfg(debug_assertions)]\n            commands::widget_request,"));
         assert!(lib.contains("#[cfg(debug_assertions)]\n            commands::widget_list,"));
         let commands = include_str!("commands.rs").replace("\r\n", "\n");
-        assert!(
-            commands
-                .contains("#[cfg(debug_assertions)]\n#[tauri::command]\npub fn widget_request(")
-        );
+        assert!(commands.contains(
+            "#[cfg(debug_assertions)]\n#[tauri::command(async)]\npub fn widget_request("
+        ));
         assert!(
             commands.contains("#[cfg(debug_assertions)]\n#[tauri::command]\npub fn widget_list(")
         );

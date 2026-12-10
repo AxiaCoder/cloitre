@@ -74,9 +74,30 @@ pub enum AppError {
     /// The address to open is missing, or is not under the declared link with this id.
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     AddressOutsideLink(String),
-    /// The widget request is declared, but running commands and opening links do not exist yet.
+    /// A command was asked by a global widget, or with no project shown: it has no folder to run in.
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
-    WidgetRequestNotAvailable,
+    NoProjectToRun,
+    /// The program of a declared command was not found on the app's `PATH`; carries its name.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    ProgramNotFound(String),
+    /// The program of a declared command resolves to a `.cmd` or `.bat` file; carries its name.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    BatchProgramRefused(String),
+    /// The widget with this id already waits for the result of a command.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    CommandAlreadyRunning(String),
+    /// The command ran longer than this limit and was stopped.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    CommandTimedOut(std::time::Duration),
+    /// The command could not be started or waited for; carries the reason.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    CommandFailed(String),
+    /// Opening an address is implemented on Windows only.
+    #[cfg_attr(any(not(debug_assertions), windows), allow(dead_code))]
+    OpenNotSupported,
+    /// The opener of the address could not be started; carries the reason.
+    #[cfg_attr(any(not(debug_assertions), not(windows)), allow(dead_code))]
+    OpenFailed(String),
     /// No renderer process runs the frames of the widget with this id.
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     NoWidgetProcess(String),
@@ -160,7 +181,24 @@ impl fmt::Display for AppError {
             Self::UndeclaredCommand(id) => write!(f, "the widget declares no command {id:?}"),
             Self::UndeclaredLink(id) => write!(f, "the widget declares no link {id:?}"),
             Self::AddressOutsideLink(id) => write!(f, "the address is outside the link {id:?}"),
-            Self::WidgetRequestNotAvailable => write!(f, "not available yet"),
+            Self::NoProjectToRun => write!(
+                f,
+                "a command runs in the folder of the shown project, and this widget has none"
+            ),
+            Self::ProgramNotFound(name) => write!(f, "the program {name:?} is not on the PATH"),
+            Self::BatchProgramRefused(name) => write!(
+                f,
+                "the program {name:?} is a .cmd or .bat file, which Cloître does not run"
+            ),
+            Self::CommandAlreadyRunning(id) => {
+                write!(f, "the widget {id:?} already waits for a command")
+            }
+            Self::CommandTimedOut(limit) => {
+                write!(f, "the command ran longer than {limit:?} and was stopped")
+            }
+            Self::CommandFailed(reason) => write!(f, "the command could not be run: {reason}"),
+            Self::OpenNotSupported => write!(f, "not supported on this platform"),
+            Self::OpenFailed(reason) => write!(f, "the address could not be opened: {reason}"),
             Self::NoWidgetProcess(id) => {
                 write!(f, "no renderer process runs the widget {id:?}")
             }
@@ -285,6 +323,43 @@ mod tests {
             AppError::InvalidTabTitle.to_string(),
             "the tab title must be at most 256 characters, without control characters"
         );
+    }
+
+    #[test]
+    fn widget_request_errors_say_what_was_refused() {
+        for (error, message) in [
+            (
+                AppError::NoProjectToRun,
+                "a command runs in the folder of the shown project, and this widget has none",
+            ),
+            (
+                AppError::ProgramNotFound("git".into()),
+                "the program \"git\" is not on the PATH",
+            ),
+            (
+                AppError::BatchProgramRefused("npm".into()),
+                "the program \"npm\" is a .cmd or .bat file, which Cloître does not run",
+            ),
+            (
+                AppError::CommandAlreadyRunning("probe-a".into()),
+                "the widget \"probe-a\" already waits for a command",
+            ),
+            (
+                AppError::CommandTimedOut(std::time::Duration::from_secs(20)),
+                "the command ran longer than 20s and was stopped",
+            ),
+            (
+                AppError::CommandFailed("access denied".into()),
+                "the command could not be run: access denied",
+            ),
+            (AppError::OpenNotSupported, "not supported on this platform"),
+            (
+                AppError::OpenFailed("access denied".into()),
+                "the address could not be opened: access denied",
+            ),
+        ] {
+            assert_eq!(error.to_string(), message);
+        }
     }
 
     #[test]

@@ -76,15 +76,15 @@ describe("routeWidgetMessage", () => {
 });
 
 describe("handleWidgetMessage", () => {
-  /** Handlers that record each call in `calls`, the request rejecting with `rejection` when given. */
-  function recorder(rejection?: unknown): { handlers: WidgetMessageHandlers; calls: unknown[][] } {
+  /** Handlers that record each call in `calls`, the request rejecting with `rejection` when given, else resolving with `outcome`. */
+  function recorder(rejection?: unknown, outcome: unknown = null): { handlers: WidgetMessageHandlers; calls: unknown[][] } {
     const calls: unknown[][] = [];
     const handlers: WidgetMessageHandlers = {
       reply: (message) => calls.push(["reply", message]),
       request: (request, id, url) => {
         calls.push(url === undefined ? ["request", request, id] : ["request", request, id, url]);
         // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Tauri rejects with the Rust error string
-        return rejection === undefined ? Promise.resolve(null) : Promise.reject(rejection);
+        return rejection === undefined ? Promise.resolve(outcome) : Promise.reject(rejection);
       },
       alive: () => calls.push(["alive"]),
       visibility: (hidden) => calls.push(["visibility", hidden]),
@@ -124,11 +124,11 @@ describe("handleWidgetMessage", () => {
   });
 
   it("forwards open to Rust and sends an Error refusal back as its message", async () => {
-    const { handlers, calls } = recorder(new Error("not available yet"));
+    const { handlers, calls } = recorder(new Error("not supported on this platform"));
     await handleWidgetMessage({ type: "open", linkId: "home", url: "https://example.com/a" }, handlers);
     expect(calls).toEqual([
       ["request", "open", "home", "https://example.com/a"],
-      ["reply", { type: "refused", request: "open", reason: "not available yet" }],
+      ["reply", { type: "refused", request: "open", reason: "not supported on this platform" }],
     ]);
   });
 
@@ -147,10 +147,28 @@ describe("handleWidgetMessage", () => {
     expect(calls).toEqual([["reply", { type: "refused", request: "unknown", reason: "unknown message type" }]]);
   });
 
-  it("sends nothing back when Rust accepts", async () => {
-    const { handlers, calls } = recorder();
+  it("answers an accepted run with its result", async () => {
+    const { handlers, calls } = recorder(undefined, { exitCode: 2, stdout: "hi\r\n", stderr: "oops" });
     await handleWidgetMessage({ type: "run", commandId: "echo" }, handlers);
-    expect(calls).toEqual([["request", "run", "echo"]]);
+    expect(calls).toEqual([
+      ["request", "run", "echo"],
+      ["reply", { type: "result", commandId: "echo", exitCode: 2, stdout: "hi\r\n", stderr: "oops" }],
+    ]);
+  });
+
+  it("refuses a run whose outcome is not readable", async () => {
+    const { handlers, calls } = recorder(undefined, { exitCode: "0" });
+    await handleWidgetMessage({ type: "run", commandId: "echo" }, handlers);
+    expect(calls).toEqual([
+      ["request", "run", "echo"],
+      ["reply", { type: "refused", request: "run", reason: "the command returned no readable result" }],
+    ]);
+  });
+
+  it("sends nothing back when Rust accepts an open", async () => {
+    const { handlers, calls } = recorder();
+    await handleWidgetMessage({ type: "open", linkId: "home", url: "https://example.com/a" }, handlers);
+    expect(calls).toEqual([["request", "open", "home", "https://example.com/a"]]);
   });
 
   it("notes alive", async () => {

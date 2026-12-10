@@ -16,6 +16,8 @@ mod widget_frame;
 #[cfg(debug_assertions)]
 mod widget_recovery;
 #[cfg(debug_assertions)]
+mod widget_requests;
+#[cfg(debug_assertions)]
 mod widgets;
 
 use tauri::webview::PageLoadEvent;
@@ -156,6 +158,10 @@ pub fn run() {
     #[cfg(debug_assertions)]
     {
         builder = widget_frame::register(builder);
+    }
+    #[cfg(debug_assertions)]
+    {
+        builder = builder.manage(widget_requests::RunningWidgets::default());
     }
     builder
         .manage(PtyRegistry::default())
