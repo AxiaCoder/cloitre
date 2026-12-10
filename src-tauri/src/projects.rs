@@ -518,6 +518,18 @@ impl ProjectStore {
         }
     }
 
+    /// Returns the canonical form of folder `raw`, only when it is the folder
+    /// of a registered project, as a launch checks it.
+    ///
+    /// # Errors
+    /// [`AppError::ProjectFolderMissing`] when `raw` is the stored path of a
+    /// project whose folder no longer exists; the errors of [`validate_folder`];
+    /// [`AppError::FolderNotRegistered`] when the folder is no project's.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    pub fn project_folder(&self, raw: &str) -> Result<PathBuf, AppError> {
+        spawn_folder(&lock(&self.state).file, raw)
+    }
+
     /// Makes `session_id` the session id of tab `tab`. Does nothing when no
     /// tab has that id or when it already has that session id.
     ///
@@ -1102,6 +1114,28 @@ mod tests {
         assert_eq!(
             spawn_folder_of(&store, roundabout.to_str().unwrap()),
             Ok(alpha)
+        );
+    }
+
+    #[test]
+    fn the_project_folder_is_canonical_and_registered() {
+        let dir = tempfile::tempdir().unwrap();
+        let alpha = folder(dir.path(), "alpha");
+        let other = folder(dir.path(), "other");
+        let store = store_in(dir.path());
+        store.add(&alpha).unwrap();
+        let roundabout = alpha.join("..").join("alpha");
+        assert_eq!(
+            store.project_folder(roundabout.to_str().unwrap()),
+            Ok(alpha)
+        );
+        assert_eq!(
+            store.project_folder(other.to_str().unwrap()),
+            Err(AppError::FolderNotRegistered)
+        );
+        assert_eq!(
+            store.project_folder("relative"),
+            Err(AppError::FolderNotAbsolute)
         );
     }
 

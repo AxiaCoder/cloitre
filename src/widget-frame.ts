@@ -4,6 +4,7 @@ import {
   helloMessage,
   parseWidgetMessage,
   refused,
+  resultMessage,
   type CloitreMessage,
   type RefusedMessage,
   type Theme,
@@ -121,7 +122,7 @@ export function routeWidgetMessage(data: unknown): RoutedMessage {
 export interface WidgetMessageHandlers {
   /** Sends `message` back to the widget on its port. */
   reply: (message: CloitreMessage) => void;
-  /** Asks Rust for request `request` of command or link `id`, with address `url` for `open`; rejects with the refusal reason. */
+  /** Asks Rust for request `request` of command or link `id`, with address `url` for `open`; resolves with the command outcome for `run`, rejects with the refusal reason. */
   request: (request: "run" | "open", id: string, url?: string) => Promise<unknown>;
   /** Notes that the widget is alive. */
   alive: () => void;
@@ -129,10 +130,27 @@ export interface WidgetMessageHandlers {
   visibility: (hidden: boolean) => void;
 }
 
+/** The outcome of a command as Rust returns it. */
+interface RunOutput {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Tells whether `value` is the outcome of a command as Rust returns it. */
+function isRunOutput(value: unknown): value is RunOutput {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const output = value as Record<string, unknown>;
+  return typeof output.exitCode === "number" && typeof output.stdout === "string" && typeof output.stderr === "string";
+}
+
 /**
  * Handles message data `data` received from a widget: answers a refused
- * message with its refusal, forwards `run` and `open` to Rust and sends its
- * refusal back as `refused`, notes `alive` and `visibility`. Never rejects.
+ * message with its refusal, forwards `run` and `open` to Rust, answers an
+ * accepted `run` with its `result` and sends a refusal back as `refused`,
+ * notes `alive` and `visibility`. Never rejects.
  */
 export async function handleWidgetMessage(data: unknown, handlers: WidgetMessageHandlers): Promise<void> {
   const routed = routeWidgetMessage(data);
@@ -148,9 +166,16 @@ export async function handleWidgetMessage(data: unknown, handlers: WidgetMessage
       return;
     case "request":
       try {
-        await (routed.request === "open"
-          ? handlers.request(routed.request, routed.id, routed.url)
-          : handlers.request(routed.request, routed.id));
+        if (routed.request === "open") {
+          await handlers.request(routed.request, routed.id, routed.url);
+          return;
+        }
+        const output = await handlers.request(routed.request, routed.id);
+        handlers.reply(
+          isRunOutput(output)
+            ? resultMessage(routed.id, output.exitCode, output.stdout, output.stderr)
+            : refused("run", "the command returned no readable result"),
+        );
       } catch (error: unknown) {
         handlers.reply(refused(routed.request, error instanceof Error ? error.message : String(error)));
       }
@@ -229,7 +254,7 @@ export function createWidgetFrame(widgetId: string, name: string, events: FrameE
         reply: (message) => {
           channel.port1.postMessage(message);
         },
-        request: (request, id, url) => invoke("widget_request", { widgetId, kind: request, id, url }),
+        request: (request, id, url) => invoke("widget_request", { widgetId, kind: request, id, url, projectPath }),
         alive: () => {
           if (port !== channel.port1) {
             return;

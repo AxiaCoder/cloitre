@@ -180,30 +180,47 @@ pub fn recording_mark(recordings: State<'_, RecordingRegistry>, id: u32) -> Resu
     recordings.mark(id)
 }
 
-/// Checks a request of widget `widget_id` to run the command `id`, or to open
-/// address `url` under the link `id`, against the manifests of the known
-/// widgets. `url` is required for `open` and ignored for `run`. Nothing is run
-/// nor opened.
+/// Carries out a request of widget `widget_id`, checked against the manifests
+/// of the known widgets: `run` runs the command line its manifest declares
+/// under `id`, in the registered project folder `project_path`, and returns its
+/// outcome; `open` opens the parsed address `url` under the link `id` in the
+/// default browser and returns `None`. `url` is ignored for `run`,
+/// `project_path` for `open`.
+///
+/// The request is carried out on a blocking thread, so no async worker waits
+/// for the command.
 ///
 /// # Errors
-/// Always: the widget is unknown, the command or link is not declared in its
-/// manifest, the address is missing or outside the link, or the request is
-/// declared but not available yet.
+/// The errors of [`crate::widget_requests::carry_out`];
+/// [`AppError::CommandFailed`] when the blocking thread panics.
 #[cfg(debug_assertions)]
 #[tauri::command]
-pub fn widget_request(
+pub async fn widget_request(
+    app: tauri::AppHandle,
     widget_id: String,
     kind: crate::widgets::RequestKind,
     id: String,
     url: Option<String>,
-) -> Result<(), AppError> {
-    crate::widgets::check_request(
-        &crate::widgets::known_widgets(),
-        &widget_id,
+    project_path: Option<String>,
+) -> Result<Option<crate::widget_requests::RunOutput>, AppError> {
+    let request = crate::widget_requests::WidgetRequest {
+        widget_id,
         kind,
-        &id,
-        url.as_deref(),
-    )
+        id,
+        url,
+        project_path,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        crate::widget_requests::carry_out(
+            &app.state::<ProjectStore>(),
+            &app.state::<crate::widget_requests::RunningWidgets>(),
+            &crate::widgets::known_widgets(),
+            &request,
+        )
+    })
+    .await
+    .map_err(|error| AppError::CommandFailed(error.to_string()))?
 }
 
 /// Lists the known widgets in the order of their embedded manifests: each one

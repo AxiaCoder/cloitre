@@ -45,6 +45,15 @@ pub fn open_in_job(url: &str) -> io::Result<i32> {
     Ok(opener(url)?.status()?.code().unwrap_or(1))
 }
 
+/// Starts the opener of `url` from the calling process, without waiting for
+/// it. The caller must pass a checked URL.
+///
+/// # Errors
+/// The system folder cannot be found, or the process cannot be started.
+pub fn open_detached(url: &str) -> io::Result<()> {
+    opener(url)?.spawn().map(drop)
+}
+
 /// Sends `url` to the running app of the build `identifier`, which opens it
 /// outside any session's job.
 ///
@@ -71,10 +80,8 @@ pub fn start_server(identifier: &str) {
     };
     std::thread::spawn(move || {
         server.serve_up_to(URL_LIMIT, |bytes| {
-            if let Some(url) = received_url(&bytes)
-                && let Ok(mut command) = opener(url)
-            {
-                let _ = command.spawn();
+            if let Some(url) = received_url(&bytes) {
+                let _ = open_detached(url);
             }
         });
     });
