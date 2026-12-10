@@ -30,7 +30,7 @@ pub const TIME_LIMIT: Duration = Duration::from_secs(20);
 pub const OUTPUT_LIMIT: usize = 1024 * 1024;
 
 /// How long the outputs of an ended command may take to be read to their end,
-/// counted from its end, whatever is left of the time limit.
+/// counted from its end, when less than that is left of the time limit.
 pub const READ_MARGIN: Duration = Duration::from_millis(500);
 
 /// How often a running command is checked for its end.
@@ -84,6 +84,7 @@ impl Drop for RunClaim<'_> {
 }
 
 /// Tells whether `program` is a `.cmd` or `.bat` file, extension case ignored.
+#[cfg(not(windows))]
 fn is_batch_file(program: &Path) -> bool {
     program
         .extension()
@@ -92,22 +93,39 @@ fn is_batch_file(program: &Path) -> bool {
 }
 
 /// Finds the program `name` on the `path` list (a `PATH` value), as `claude`
-/// is found, without any fallback location, and returns the canonical path of
-/// the file, under its real name on disk: that path is the one to run.
+/// is found, without any fallback location, and returns the path to run: on
+/// Windows the found path with the trailing dots and spaces of its last
+/// component removed, the name Win32 opens.
 ///
 /// # Errors
-/// [`AppError::ProgramNotFound`], also when the file found cannot be
-/// canonicalized; [`AppError::BatchProgramRefused`] when its real name is a
-/// `.cmd` or `.bat` file, which Windows would run through `cmd`, however the
-/// manifest writes it (trailing dots or spaces included).
+/// [`AppError::ProgramNotFound`]. On Windows, [`AppError::ProgramNotExe`] when
+/// the last component of `name` holds a `:` (a file stream), checked before the
+/// lookup, or when the path to run does not name an `.exe` file, however the
+/// manifest writes it (trailing dots or spaces included). Elsewhere,
+/// [`AppError::BatchProgramRefused`] for a `.cmd` or `.bat` file.
 pub fn resolve_program(name: &str, path: Option<&OsStr>) -> Result<PathBuf, AppError> {
-    let not_found = || AppError::ProgramNotFound(name.to_owned());
-    let found = find_on_path(name, path).ok_or_else(not_found)?;
-    let program = dunce::canonicalize(found).map_err(|_| not_found())?;
-    if is_batch_file(&program) {
-        return Err(AppError::BatchProgramRefused(name.to_owned()));
+    #[cfg(windows)]
+    if windows::names_a_stream(name) {
+        return Err(AppError::ProgramNotExe(name.to_owned()));
     }
-    Ok(program)
+    let found =
+        find_on_path(name, path).ok_or_else(|| AppError::ProgramNotFound(name.to_owned()))?;
+    #[cfg(windows)]
+    {
+        let program = windows::win32_name(&found);
+        if windows::is_exe(&program) {
+            Ok(program)
+        } else {
+            Err(AppError::ProgramNotExe(name.to_owned()))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if is_batch_file(&found) {
+            return Err(AppError::ProgramNotExe(name.to_owned()));
+        }
+        Ok(found)
+    }
 }
 
 /// Builds the command that runs `program` with exactly `args` in `folder`,
@@ -159,8 +177,10 @@ fn capture(source: impl Read + Send + 'static, limit: usize) -> mpsc::Receiver<V
 ///
 /// # Errors
 /// [`AppError::CommandFailed`] when it cannot start or be waited for;
-/// [`AppError::CommandTimedOut`] when it, or the reading of its outputs, takes
-/// longer than `time_limit`: the process is then killed. On Windows the
+/// [`AppError::CommandTimedOut`] when it runs longer than `time_limit`, and the
+/// process is then killed; or when its outputs are still open at
+/// [`reads_end`] of the deadline and of its end, for instance because a child
+/// process holds them. On Windows the
 /// process runs in a job, closed when this returns, so every process it started
 /// and that still runs is ended with it, on success too.
 pub fn run(
@@ -201,12 +221,18 @@ pub fn run(
             }
         }
     };
-    let reads_end = Instant::now() + READ_MARGIN;
+    let reads_end = reads_end(deadline, Instant::now());
     Ok(RunOutput {
         exit_code: status.code().unwrap_or(-1),
         stdout: collect(stdout, reads_end, time_limit)?,
         stderr: collect(stderr, reads_end, time_limit)?,
     })
+}
+
+/// Returns until when the outputs of a command that ended at `ended` are read:
+/// the `deadline` of the command, or `ended` plus [`READ_MARGIN`] when that is later.
+fn reads_end(deadline: Instant, ended: Instant) -> Instant {
+    deadline.max(ended + READ_MARGIN)
 }
 
 /// Waits until `reads_end` for what a [`capture`] thread kept and returns it as
@@ -461,6 +487,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn a_batch_file_is_never_run() {
         for name in ["a.cmd", "b.bat", "c.CMD", "d.Bat"] {
@@ -480,9 +507,26 @@ mod tests {
         for name in ["tool", "other"] {
             assert_eq!(
                 resolve_program(name, Some(dir.path().as_os_str())),
-                Err(AppError::BatchProgramRefused(name.to_owned()))
+                Err(AppError::ProgramNotExe(name.to_owned()))
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn outputs_held_by_a_child_past_the_end_but_within_the_time_limit_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = env::var_os("PATH");
+        let program = resolve_program("cmd", path.as_deref()).unwrap();
+        let args = ["/c", "start", "/b", "ping", "-n", "3", "127.0.0.1"].map(str::to_owned);
+        let output = run(
+            command_for(&program, &args, dir.path()),
+            TIME_LIMIT,
+            OUTPUT_LIMIT,
+        )
+        .unwrap();
+        assert_eq!(output.exit_code, 0);
+        assert!(output.stdout.contains("127.0.0.1"), "{:?}", output.stdout);
     }
 
     #[cfg(windows)]
@@ -500,7 +544,7 @@ mod tests {
         ]
         .into_iter()
         .map(|name| (name, resolve_program(name, Some(dir.path().as_os_str()))))
-        .filter(|(name, found)| *found != Err(AppError::BatchProgramRefused((*name).to_owned())))
+        .filter(|(name, found)| *found != Err(AppError::ProgramNotExe((*name).to_owned())))
         .collect::<Vec<_>>();
         assert_eq!(let_through, []);
     }
@@ -512,7 +556,7 @@ mod tests {
         let tool = touch(dir.path(), "tool.exe");
         assert_eq!(
             resolve_program("tool", Some(dir.path().as_os_str())),
-            Ok(dunce::canonicalize(tool).unwrap())
+            Ok(tool)
         );
     }
 
@@ -780,6 +824,62 @@ mod tests {
         assert!(running.claim("sample").is_ok());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn only_an_exe_file_is_run() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["tool.com", "tool.ps1", "tool.exe"] {
+            touch(dir.path(), file);
+        }
+        let search = Some(dir.path().as_os_str());
+        for name in [
+            "tool.com",
+            "tool.ps1",
+            "tool.cmd::$DATA",
+            "tool.exe::$DATA",
+            "tool.exe:x",
+        ] {
+            assert_eq!(
+                resolve_program(name, search),
+                Err(AppError::ProgramNotExe(name.to_owned())),
+                "{name}"
+            );
+        }
+        let tool = dir.path().join("tool.exe");
+        for name in ["tool.exe", "TOOL.EXE", "tool.exe."] {
+            let found = resolve_program(name, search).unwrap();
+            assert!(
+                found
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&tool.to_string_lossy()),
+                "{name}: {found:?}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs winget installed; run by hand"]
+    fn an_app_execution_alias_is_found() {
+        let path = env::var_os("PATH");
+        let winget = resolve_program("winget", path.as_deref());
+        assert!(winget.is_ok(), "{winget:?}");
+    }
+
+    #[test]
+    fn the_outputs_are_read_until_the_deadline_when_it_is_further() {
+        let ended = Instant::now();
+        let deadline = ended + Duration::from_secs(10);
+        assert_eq!(reads_end(deadline, ended), deadline);
+    }
+
+    #[test]
+    fn the_outputs_get_the_reading_margin_when_the_deadline_is_closer() {
+        let ended = Instant::now();
+        let deadline = ended + Duration::from_millis(10);
+        assert_eq!(reads_end(deadline, ended), ended + READ_MARGIN);
+    }
+
     #[test]
     fn the_outputs_of_an_ended_command_get_their_own_reading_margin() {
         let (sender, receiver) = mpsc::channel();
@@ -795,11 +895,13 @@ mod tests {
     }
 
     #[test]
-    fn outputs_still_held_after_the_reading_margin_are_refused() {
+    fn outputs_still_held_past_the_deadline_and_the_reading_margin_are_refused() {
         let (sender, receiver) = mpsc::channel::<Vec<u8>>();
         let limit = Duration::from_secs(20);
+        let ended = Instant::now() - READ_MARGIN;
+        let deadline = Instant::now() - Duration::from_millis(1);
         assert_eq!(
-            collect(Some(receiver), Instant::now() + Duration::from_millis(50), limit),
+            collect(Some(receiver), reads_end(deadline, ended), limit),
             Err(AppError::CommandTimedOut(limit))
         );
         drop(sender);
@@ -807,13 +909,16 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn a_program_is_run_under_its_real_name() {
+    fn a_program_is_run_under_the_name_win32_opens() {
         let dir = tempfile::tempdir().unwrap();
         let tool = touch(dir.path(), "tool.exe");
-        assert_eq!(
-            resolve_program("tool.exe.", Some(dir.path().as_os_str())),
-            Ok(dunce::canonicalize(tool).unwrap())
-        );
+        for name in ["tool.exe.", "tool.exe ", "tool.exe. ."] {
+            assert_eq!(
+                resolve_program(name, Some(dir.path().as_os_str())),
+                Ok(tool.clone()),
+                "{name:?}"
+            );
+        }
     }
 
     #[cfg(not(windows))]

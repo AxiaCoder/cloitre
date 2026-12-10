@@ -80,9 +80,14 @@ pub enum AppError {
     /// The program of a declared command was not found on the app's `PATH`; carries its name.
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     ProgramNotFound(String),
-    /// The program of a declared command resolves to a `.cmd` or `.bat` file; carries its name.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    /// Outside Windows, the program of a declared command resolves to a `.cmd`
+    /// or `.bat` file; carries its name.
+    #[cfg_attr(any(not(debug_assertions), windows), allow(dead_code))]
     BatchProgramRefused(String),
+    /// On Windows, the program of a declared command is not an `.exe` file
+    /// (or names a file stream); carries its name.
+    #[cfg_attr(any(not(debug_assertions), not(windows)), allow(dead_code))]
+    ProgramNotExe(String),
     /// The widget with this id already waits for the result of a command.
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     CommandAlreadyRunning(String),
@@ -189,6 +194,10 @@ impl fmt::Display for AppError {
             Self::BatchProgramRefused(name) => write!(
                 f,
                 "the program {name:?} is a .cmd or .bat file, which Cloître does not run"
+            ),
+            Self::ProgramNotExe(name) => write!(
+                f,
+                "the program {name:?} is not an .exe file, which Cloître does not run"
             ),
             Self::CommandAlreadyRunning(id) => {
                 write!(f, "the widget {id:?} already waits for a command")
@@ -339,6 +348,10 @@ mod tests {
             (
                 AppError::BatchProgramRefused("npm".into()),
                 "the program \"npm\" is a .cmd or .bat file, which Cloître does not run",
+            ),
+            (
+                AppError::ProgramNotExe("npm".into()),
+                "the program \"npm\" is not an .exe file, which Cloître does not run",
             ),
             (
                 AppError::CommandAlreadyRunning("probe-a".into()),

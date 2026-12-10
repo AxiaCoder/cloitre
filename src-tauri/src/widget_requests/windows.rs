@@ -1,6 +1,7 @@
 use std::io;
 use std::mem;
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
@@ -12,6 +13,41 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::pty::windows_job::Job;
+
+/// Returns `path` with the trailing dots and spaces of its last component
+/// removed, as Win32 reads a file name; `path` itself when nothing is left.
+pub fn win32_name(path: &Path) -> PathBuf {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return path.to_path_buf();
+    };
+    let trimmed = name.trim_end_matches(['.', ' ']);
+    if trimmed.is_empty() || trimmed == name {
+        path.to_path_buf()
+    } else {
+        path.with_file_name(trimmed)
+    }
+}
+
+/// Tells whether the last component of the program name `name` holds a `:`,
+/// which names a file stream (`tool.exe::$DATA`) or a drive-relative path.
+pub fn names_a_stream(name: &str) -> bool {
+    name.rsplit(['/', '\\'])
+        .next()
+        .is_some_and(|last| last.contains(':'))
+}
+
+/// Tells whether `program` names an `.exe` file: its last component ends with
+/// `.exe`, case ignored, and holds no `:`.
+pub fn is_exe(program: &Path) -> bool {
+    program
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            !name.contains(':')
+                && name.len() > ".exe".len()
+                && name.to_ascii_lowercase().ends_with(".exe")
+        })
+}
 
 /// Makes `command` start without a console window, so none flashes on screen.
 pub fn hide_console(command: &mut Command) {
@@ -87,6 +123,49 @@ fn resume_threads(pid: u32) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_name_ending_in_exe_without_a_colon_is_an_exe() {
+        for name in [r"C:\bin\tool.exe", r"C:\bin\TOOL.EXE", "tool.Exe"] {
+            assert!(is_exe(Path::new(name)), "{name}");
+        }
+        for name in [
+            r"C:\bin\tool.cmd",
+            r"C:\bin\tool.bat",
+            r"C:\bin\tool.com",
+            r"C:\bin\tool.ps1",
+            r"C:\bin\tool",
+            r"C:\bin\.exe",
+            r"C:\bin\tool.exe::$DATA",
+            r"C:\bin\tool.cmd::$DATA",
+            r"C:\bin\tool.exe.cmd",
+        ] {
+            assert!(!is_exe(Path::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_colon_in_the_last_component_names_a_stream() {
+        for name in ["tool.exe::$DATA", "tool.cmd::$DATA", r"C:\bin\tool.exe:x", "C:tool.exe"] {
+            assert!(names_a_stream(name), "{name}");
+        }
+        for name in ["tool", "tool.exe", r"C:\bin\tool.exe", "C:/bin/tool.exe"] {
+            assert!(!names_a_stream(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_win32_name_drops_trailing_dots_and_spaces_of_the_last_component() {
+        for (raw, read) in [
+            (r"C:\bin\tool.cmd.", r"C:\bin\tool.cmd"),
+            (r"C:\bin\tool.cmd ", r"C:\bin\tool.cmd"),
+            (r"C:\bin\tool.cmd. .", r"C:\bin\tool.cmd"),
+            (r"C:\bin.\tool.exe", r"C:\bin.\tool.exe"),
+            (r"C:\bin\tool", r"C:\bin\tool"),
+        ] {
+            assert_eq!(win32_name(Path::new(raw)), PathBuf::from(read), "{raw}");
+        }
+    }
 
     #[test]
     fn hiding_the_console_keeps_the_program() {
