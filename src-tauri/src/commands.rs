@@ -187,13 +187,16 @@ pub fn recording_mark(recordings: State<'_, RecordingRegistry>, id: u32) -> Resu
 /// default browser and returns `None`. `url` is ignored for `run`,
 /// `project_path` for `open`.
 ///
+/// The request is carried out on a blocking thread, so no async worker waits
+/// for the command.
+///
 /// # Errors
-/// The errors of [`crate::widget_requests::carry_out`].
+/// The errors of [`crate::widget_requests::carry_out`];
+/// [`AppError::CommandFailed`] when the blocking thread panics.
 #[cfg(debug_assertions)]
-#[tauri::command(async)]
-pub fn widget_request(
-    projects: State<'_, ProjectStore>,
-    running: State<'_, crate::widget_requests::RunningWidgets>,
+#[tauri::command]
+pub async fn widget_request(
+    app: tauri::AppHandle,
     widget_id: String,
     kind: crate::widgets::RequestKind,
     id: String,
@@ -207,12 +210,17 @@ pub fn widget_request(
         url,
         project_path,
     };
-    crate::widget_requests::carry_out(
-        &projects,
-        &running,
-        &crate::widgets::known_widgets(),
-        &request,
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        crate::widget_requests::carry_out(
+            &app.state::<ProjectStore>(),
+            &app.state::<crate::widget_requests::RunningWidgets>(),
+            &crate::widgets::known_widgets(),
+            &request,
+        )
+    })
+    .await
+    .map_err(|error| AppError::CommandFailed(error.to_string()))?
 }
 
 /// Lists the known widgets in the order of their embedded manifests: each one

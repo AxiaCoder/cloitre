@@ -1127,7 +1127,7 @@ mod tests {
         assert!(lib.contains("#[cfg(debug_assertions)]\n            commands::widget_list,"));
         let commands = include_str!("commands.rs").replace("\r\n", "\n");
         assert!(commands.contains(
-            "#[cfg(debug_assertions)]\n#[tauri::command(async)]\npub fn widget_request("
+            "#[cfg(debug_assertions)]\n#[tauri::command]\npub async fn widget_request("
         ));
         assert!(
             commands.contains("#[cfg(debug_assertions)]\n#[tauri::command]\npub fn widget_list(")

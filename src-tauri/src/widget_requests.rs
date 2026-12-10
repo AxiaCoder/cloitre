@@ -29,6 +29,10 @@ pub const TIME_LIMIT: Duration = Duration::from_secs(20);
 /// How many bytes of each output stream are kept, the rest being read and dropped.
 pub const OUTPUT_LIMIT: usize = 1024 * 1024;
 
+/// How long the outputs of an ended command may take to be read to their end,
+/// counted from its end, whatever is left of the time limit.
+pub const READ_MARGIN: Duration = Duration::from_millis(500);
+
 /// How often a running command is checked for its end.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
@@ -88,14 +92,18 @@ fn is_batch_file(program: &Path) -> bool {
 }
 
 /// Finds the program `name` on the `path` list (a `PATH` value), as `claude`
-/// is found, without any fallback location.
+/// is found, without any fallback location, and returns the canonical path of
+/// the file, under its real name on disk: that path is the one to run.
 ///
 /// # Errors
-/// [`AppError::ProgramNotFound`]; [`AppError::BatchProgramRefused`] when it
-/// resolves to a `.cmd` or `.bat` file, which Windows would run through `cmd`.
+/// [`AppError::ProgramNotFound`], also when the file found cannot be
+/// canonicalized; [`AppError::BatchProgramRefused`] when its real name is a
+/// `.cmd` or `.bat` file, which Windows would run through `cmd`, however the
+/// manifest writes it (trailing dots or spaces included).
 pub fn resolve_program(name: &str, path: Option<&OsStr>) -> Result<PathBuf, AppError> {
-    let program =
-        find_on_path(name, path).ok_or_else(|| AppError::ProgramNotFound(name.to_owned()))?;
+    let not_found = || AppError::ProgramNotFound(name.to_owned());
+    let found = find_on_path(name, path).ok_or_else(not_found)?;
+    let program = dunce::canonicalize(found).map_err(|_| not_found())?;
     if is_batch_file(&program) {
         return Err(AppError::BatchProgramRefused(name.to_owned()));
     }
@@ -193,20 +201,32 @@ pub fn run(
             }
         }
     };
-    let collect = |receiver: Option<mpsc::Receiver<Vec<u8>>>| -> Result<String, AppError> {
-        let Some(receiver) = receiver else {
-            return Ok(String::new());
-        };
-        receiver
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .map_err(|_| AppError::CommandTimedOut(time_limit))
-    };
+    let reads_end = Instant::now() + READ_MARGIN;
     Ok(RunOutput {
         exit_code: status.code().unwrap_or(-1),
-        stdout: collect(stdout)?,
-        stderr: collect(stderr)?,
+        stdout: collect(stdout, reads_end, time_limit)?,
+        stderr: collect(stderr, reads_end, time_limit)?,
     })
+}
+
+/// Waits until `reads_end` for what a [`capture`] thread kept and returns it as
+/// UTF-8, invalid bytes replaced; an empty string without `receiver`.
+///
+/// # Errors
+/// [`AppError::CommandTimedOut`] with `time_limit` when nothing came by
+/// `reads_end`, for instance because a child process still holds the output.
+fn collect(
+    receiver: Option<mpsc::Receiver<Vec<u8>>>,
+    reads_end: Instant,
+    time_limit: Duration,
+) -> Result<String, AppError> {
+    let Some(receiver) = receiver else {
+        return Ok(String::new());
+    };
+    receiver
+        .recv_timeout(reads_end.saturating_duration_since(Instant::now()))
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .map_err(|_| AppError::CommandTimedOut(time_limit))
 }
 
 /// Runs the manifest command line `line` (program, then arguments) in `folder`,
@@ -463,6 +483,26 @@ mod tests {
                 Err(AppError::BatchProgramRefused(name.to_owned()))
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_batch_file_named_with_a_trailing_dot_or_space_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "tool.cmd");
+        touch(dir.path(), "other.bat");
+        let let_through = [
+            "tool.cmd.",
+            "tool.cmd ",
+            "tool.cmd. .",
+            "other.bat.",
+            "other.bat ",
+        ]
+        .into_iter()
+        .map(|name| (name, resolve_program(name, Some(dir.path().as_os_str()))))
+        .filter(|(name, found)| *found != Err(AppError::BatchProgramRefused((*name).to_owned())))
+        .collect::<Vec<_>>();
+        assert_eq!(let_through, []);
     }
 
     #[cfg(windows)]
@@ -738,6 +778,42 @@ mod tests {
             );
         }
         assert!(running.claim("sample").is_ok());
+    }
+
+    #[test]
+    fn the_outputs_of_an_ended_command_get_their_own_reading_margin() {
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            let _ = sender.send(b"done".to_vec());
+        });
+        let limit = Duration::from_secs(20);
+        assert_eq!(
+            collect(Some(receiver), Instant::now() + READ_MARGIN, limit),
+            Ok("done".to_owned())
+        );
+    }
+
+    #[test]
+    fn outputs_still_held_after_the_reading_margin_are_refused() {
+        let (sender, receiver) = mpsc::channel::<Vec<u8>>();
+        let limit = Duration::from_secs(20);
+        assert_eq!(
+            collect(Some(receiver), Instant::now() + Duration::from_millis(50), limit),
+            Err(AppError::CommandTimedOut(limit))
+        );
+        drop(sender);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_is_run_under_its_real_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = touch(dir.path(), "tool.exe");
+        assert_eq!(
+            resolve_program("tool.exe.", Some(dir.path().as_os_str())),
+            Ok(dunce::canonicalize(tool).unwrap())
+        );
     }
 
     #[cfg(not(windows))]
