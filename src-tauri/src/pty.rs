@@ -10,7 +10,7 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use crate::error::AppError;
 
 #[cfg(windows)]
-mod windows_job;
+pub mod windows_job;
 
 /// Size of the buffer the reader thread fills before each forward, in bytes.
 const READ_BUFFER_SIZE: usize = 8192;

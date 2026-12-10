@@ -19,7 +19,9 @@ use serde::Serialize;
 
 use crate::error::AppError;
 use crate::launch::find_on_path;
+use crate::projects::ProjectStore;
 use crate::pty::lock;
+use crate::widgets::{Approved, Manifest, RequestKind, check_request};
 
 /// How long a command may run before it is stopped.
 pub const TIME_LIMIT: Duration = Duration::from_secs(20);
@@ -150,16 +152,29 @@ fn capture(source: impl Read + Send + 'static, limit: usize) -> mpsc::Receiver<V
 /// # Errors
 /// [`AppError::CommandFailed`] when it cannot start or be waited for;
 /// [`AppError::CommandTimedOut`] when it, or the reading of its outputs, takes
-/// longer than `time_limit`: the process is then killed.
+/// longer than `time_limit`: the process is then killed. On Windows the
+/// process runs in a job, closed when this returns, so every process it started
+/// and that still runs is ended with it, on success too.
 pub fn run(
     mut command: Command,
     time_limit: Duration,
     output_limit: usize,
 ) -> Result<RunOutput, AppError> {
     let deadline = Instant::now() + time_limit;
+    #[cfg(windows)]
+    windows::start_suspended(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| AppError::CommandFailed(error.to_string()))?;
+    #[cfg(windows)]
+    let _job = match windows::contain(&child) {
+        Ok(job) => job,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(AppError::CommandFailed(error.to_string()));
+        }
+    };
     let stdout = child.stdout.take().map(|pipe| capture(pipe, output_limit));
     let stderr = child.stderr.take().map(|pipe| capture(pipe, output_limit));
     let status = loop {
@@ -173,6 +188,7 @@ pub fn run(
             Ok(None) => thread::sleep(POLL_INTERVAL),
             Err(error) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 return Err(AppError::CommandFailed(error.to_string()));
             }
         }
@@ -210,6 +226,61 @@ pub fn run_declared(line: &[String], folder: &Path) -> Result<RunOutput, AppErro
         TIME_LIMIT,
         OUTPUT_LIMIT,
     )
+}
+
+/// A widget request as the webview sends it.
+#[derive(Debug, Clone)]
+pub struct WidgetRequest {
+    /// The id of the asking widget.
+    pub widget_id: String,
+    /// Run a command or open an address.
+    pub kind: RequestKind,
+    /// The command id for `run`, the link id for `open`.
+    pub id: String,
+    /// The address to open; ignored for `run`.
+    pub url: Option<String>,
+    /// The folder of the project the widget is shown for; ignored for `open`.
+    pub project_path: Option<String>,
+}
+
+/// Checks `request` against `widgets` and carries it out: `run` runs the
+/// declared command line in the registered project folder of `projects` named
+/// by `project_path` and returns its outcome; `open` opens the parsed address
+/// and returns `None`. The widget's claim in `running` is taken only once the
+/// request and its folder are valid, and released before returning. Blocks the
+/// calling thread while the command runs.
+///
+/// # Errors
+/// The refusals of [`check_request`]; [`AppError::NoProjectToRun`] when
+/// `project_path` is missing or empty; the errors of
+/// [`ProjectStore::project_folder`]; [`AppError::CommandAlreadyRunning`]; the
+/// errors of [`run_declared`] and [`open_address`].
+pub fn carry_out(
+    projects: &ProjectStore,
+    running: &RunningWidgets,
+    widgets: &[Manifest],
+    request: &WidgetRequest,
+) -> Result<Option<RunOutput>, AppError> {
+    let approved = check_request(
+        widgets,
+        &request.widget_id,
+        request.kind,
+        &request.id,
+        request.url.as_deref(),
+    )?;
+    match approved {
+        Approved::Run(line) => {
+            let raw = request
+                .project_path
+                .as_deref()
+                .filter(|path| !path.is_empty())
+                .ok_or(AppError::NoProjectToRun)?;
+            let folder = projects.project_folder(raw)?;
+            let _claim = running.claim(&request.widget_id)?;
+            run_declared(&line, &folder).map(Some)
+        }
+        Approved::Open(address) => open_address(&address).map(|()| None),
+    }
 }
 
 /// Opens `address` in the default browser, without waiting for it. The caller
@@ -506,6 +577,167 @@ mod tests {
             run_declared(&line, dir.path()),
             Err(AppError::ProgramNotFound("no-such-tool-cloitre".to_owned()))
         );
+    }
+
+    /// Counts the running `ping` processes whose command line holds `-w <marker>`,
+    /// then stops them.
+    #[cfg(windows)]
+    fn count_and_stop_pings(marker: u32) -> usize {
+        let path = env::var_os("PATH");
+        let powershell = find_on_path("powershell", path.as_deref()).unwrap();
+        let script = format!(
+            "$p = @(Get-CimInstance Win32_Process -Filter \"Name='PING.EXE' AND CommandLine LIKE '%-w {marker} %'\"); \
+             $p | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}; \
+             [Console]::Out.Write($p.Count)"
+        );
+        let output = Command::new(powershell)
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    /// Runs `cmd /c <line>` past a short time limit and returns how many of its
+    /// `ping -w <marker>` descendants still run after the refusal.
+    #[cfg(windows)]
+    fn pings_left_after_timeout(line: &[&str], marker: u32) -> usize {
+        let dir = tempfile::tempdir().unwrap();
+        let path = env::var_os("PATH");
+        let program = resolve_program("cmd", path.as_deref()).unwrap();
+        let mut args = vec!["/c".to_owned()];
+        args.extend(line.iter().map(|arg| (*arg).to_owned()));
+        args.extend(["-n", "30", "-w", &marker.to_string(), "127.0.0.1"].map(str::to_owned));
+        let limit = Duration::from_millis(1500);
+        let refusal = run(
+            command_for(&program, &args, dir.path()),
+            limit,
+            OUTPUT_LIMIT,
+        )
+        .unwrap_err();
+        assert_eq!(refusal, AppError::CommandTimedOut(limit));
+        count_and_stop_pings(marker)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_timed_out_command_ends_its_child_processes_too() {
+        assert_eq!(pings_left_after_timeout(&["ping"], 4321), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_command_whose_outputs_are_held_by_a_child_ends_that_child() {
+        assert_eq!(pings_left_after_timeout(&["start", "/b", "ping"], 4322), 0);
+    }
+
+    /// Returns a project widget `sample` whose command `build` runs a program
+    /// that is on no `PATH`, so a request that gets past every check is
+    /// refused as [`AppError::ProgramNotFound`] without running anything.
+    fn sample_widget() -> Manifest {
+        crate::widgets::parse_manifest(
+            &serde_json::json!({
+                "manifestVersion": 1,
+                "id": "sample",
+                "name": "Sample widget",
+                "author": "Example author",
+                "scope": "project",
+                "commands": { "build": ["no-such-tool-anywhere"] },
+                "links": {}
+            })
+            .to_string(),
+        )
+        .unwrap()
+    }
+
+    /// Returns a `run` of command `build` of widget `sample` in folder `project_path`.
+    fn build_in(project_path: Option<&str>) -> WidgetRequest {
+        WidgetRequest {
+            widget_id: "sample".to_owned(),
+            kind: RequestKind::Run,
+            id: "build".to_owned(),
+            url: None,
+            project_path: project_path.map(str::to_owned),
+        }
+    }
+
+    /// Opens a project list in `dir` holding the project folder `alpha`, and returns both.
+    fn store_with_project(dir: &Path) -> (ProjectStore, PathBuf) {
+        let alpha = dir.join("alpha");
+        std::fs::create_dir(&alpha).unwrap();
+        let store = ProjectStore::open(dir.join("projects.json"));
+        store.add(&alpha).unwrap();
+        (store, alpha)
+    }
+
+    #[test]
+    fn a_run_without_a_project_is_refused_before_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = store_with_project(dir.path());
+        let running = RunningWidgets::default();
+        for project_path in [None, Some("")] {
+            assert_eq!(
+                carry_out(&store, &running, &[sample_widget()], &build_in(project_path)),
+                Err(AppError::NoProjectToRun),
+                "{project_path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_run_in_an_unregistered_folder_is_refused_before_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = store_with_project(dir.path());
+        let other = dir.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        let running = RunningWidgets::default();
+        assert_eq!(
+            carry_out(
+                &store,
+                &running,
+                &[sample_widget()],
+                &build_in(other.to_str())
+            ),
+            Err(AppError::FolderNotRegistered)
+        );
+    }
+
+    #[test]
+    fn a_run_of_a_widget_already_running_a_command_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, alpha) = store_with_project(dir.path());
+        let running = RunningWidgets::default();
+        let _held = running.claim("sample").unwrap();
+        assert_eq!(
+            carry_out(
+                &store,
+                &running,
+                &[sample_widget()],
+                &build_in(alpha.to_str())
+            ),
+            Err(AppError::CommandAlreadyRunning("sample".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_refused_run_does_not_block_the_next_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, alpha) = store_with_project(dir.path());
+        let running = RunningWidgets::default();
+        let widgets = [sample_widget()];
+        assert_eq!(
+            carry_out(&store, &running, &widgets, &build_in(Some("relative"))),
+            Err(AppError::FolderNotAbsolute)
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                carry_out(&store, &running, &widgets, &build_in(alpha.to_str())),
+                Err(AppError::ProgramNotFound("no-such-tool-anywhere".to_owned()))
+            );
+        }
+        assert!(running.claim("sample").is_ok());
     }
 
     #[cfg(not(windows))]

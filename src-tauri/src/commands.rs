@@ -188,11 +188,7 @@ pub fn recording_mark(recordings: State<'_, RecordingRegistry>, id: u32) -> Resu
 /// `project_path` for `open`.
 ///
 /// # Errors
-/// The refusals of [`crate::widgets::check_request`];
-/// [`AppError::NoProjectToRun`] when `project_path` is missing or empty; the
-/// errors of [`ProjectStore::project_folder`]; a command of the same widget
-/// still running; the errors of [`crate::widget_requests::run_declared`] and
-/// [`crate::widget_requests::open_address`].
+/// The errors of [`crate::widget_requests::carry_out`].
 #[cfg(debug_assertions)]
 #[tauri::command(async)]
 pub fn widget_request(
@@ -204,26 +200,19 @@ pub fn widget_request(
     url: Option<String>,
     project_path: Option<String>,
 ) -> Result<Option<crate::widget_requests::RunOutput>, AppError> {
-    let approved = crate::widgets::check_request(
-        &crate::widgets::known_widgets(),
-        &widget_id,
+    let request = crate::widget_requests::WidgetRequest {
+        widget_id,
         kind,
-        &id,
-        url.as_deref(),
-    )?;
-    match approved {
-        crate::widgets::Approved::Run(line) => {
-            let raw = project_path
-                .filter(|path| !path.is_empty())
-                .ok_or(AppError::NoProjectToRun)?;
-            let folder = projects.project_folder(&raw)?;
-            let _claim = running.claim(&widget_id)?;
-            crate::widget_requests::run_declared(&line, &folder).map(Some)
-        }
-        crate::widgets::Approved::Open(address) => {
-            crate::widget_requests::open_address(&address).map(|()| None)
-        }
-    }
+        id,
+        url,
+        project_path,
+    };
+    crate::widget_requests::carry_out(
+        &projects,
+        &running,
+        &crate::widgets::known_widgets(),
+        &request,
+    )
 }
 
 /// Lists the known widgets in the order of their embedded manifests: each one
