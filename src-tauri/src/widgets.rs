@@ -101,6 +101,9 @@ pub enum ManifestError {
     MissingIcon,
     /// `icon` is not the path of an `.svg` file; carries the value found.
     IconNotSvg(String),
+    /// `icon` holds a character outside lowercase ASCII letters, digits, `.`, `_`,
+    /// `-` and `/`; carries the value found.
+    IconInvalidCharacter(String),
     /// `icon` names no file served for the widget; carries the value found.
     IconNotServed(String),
     /// `scope` is absent.
@@ -173,6 +176,10 @@ impl fmt::Display for ManifestError {
             ),
             Self::MissingIcon => write!(f, "the widget icon is missing"),
             Self::IconNotSvg(icon) => write!(f, "the widget icon {icon:?} must be an .svg file"),
+            Self::IconInvalidCharacter(icon) => write!(
+                f,
+                "the widget icon {icon:?} may hold only lowercase letters, digits, \".\", \"_\", \"-\" and \"/\""
+            ),
             Self::IconNotServed(icon) => {
                 write!(f, "the widget icon {icon:?} is not a file of the widget")
             }
@@ -292,6 +299,12 @@ pub fn parse_manifest(source: &str) -> Result<Manifest, ManifestError> {
     let icon = raw.icon.ok_or(ManifestError::MissingIcon)?;
     if icon.len() <= ".svg".len() || !icon.ends_with(".svg") {
         return Err(ManifestError::IconNotSvg(icon));
+    }
+    let icon_char_allowed = |c: char| {
+        c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-' | '/')
+    };
+    if !icon.chars().all(icon_char_allowed) {
+        return Err(ManifestError::IconInvalidCharacter(icon));
     }
     let scope = match raw.scope.as_deref() {
         None => return Err(ManifestError::MissingScope),
@@ -813,6 +826,32 @@ mod tests {
     }
 
     #[test]
+    fn an_icon_with_a_character_outside_lowercase_digits_and_path_marks_is_refused() {
+        for icon in ["my icon.svg", "icône.svg", "Icon.svg", "icons/A.svg", "a%20b.svg"] {
+            let source = manifest_with("icon", icon.into());
+            let reason = parse_manifest(&source)
+                .err()
+                .unwrap_or_else(|| panic!("{icon:?} was accepted"))
+                .to_string();
+            assert_eq!(
+                reason,
+                format!(
+                    "the widget icon \"{icon}\" may hold only lowercase letters, digits, \".\", \"_\", \"-\" and \"/\""
+                ),
+                "{icon}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_icon_of_lowercase_letters_digits_and_path_marks_is_accepted() {
+        for icon in ["icon.svg", "icons/a-b_c.1.svg"] {
+            let source = manifest_with("icon", icon.into());
+            assert_eq!(parse_manifest(&source).unwrap().icon, icon);
+        }
+    }
+
+    #[test]
     fn an_icon_that_is_not_a_served_file_of_the_widget_is_refused() {
         for icon in [
             "missing.svg",
@@ -1074,6 +1113,10 @@ mod tests {
             (
                 ManifestError::IconNotSvg("icon.png".to_owned()),
                 "the widget icon \"icon.png\" must be an .svg file".to_owned(),
+            ),
+            (
+                ManifestError::IconInvalidCharacter("My icon.svg".to_owned()),
+                "the widget icon \"My icon.svg\" may hold only lowercase letters, digits, \".\", \"_\", \"-\" and \"/\"".to_owned(),
             ),
             (
                 ManifestError::IconNotServed("missing.svg".to_owned()),
