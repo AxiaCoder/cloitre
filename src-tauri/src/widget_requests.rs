@@ -745,6 +745,8 @@ mod tests {
                 "id": "sample",
                 "name": "Sample widget",
                 "author": "Example author",
+                "label": "Sample",
+                "icon": "icon.svg",
                 "scope": "project",
                 "commands": { "build": ["no-such-tool-anywhere"] },
                 "links": {}

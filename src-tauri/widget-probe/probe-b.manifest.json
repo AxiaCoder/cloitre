@@ -2,6 +2,8 @@
   "manifestVersion": 1,
   "id": "probe-b",
   "name": "Widget probe B",
+  "label": "Probe B",
+  "icon": "icon.svg",
   "scope": "global",
   "author": "Cloître",
   "commands": {

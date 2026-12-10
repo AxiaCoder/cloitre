@@ -4,15 +4,27 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: vi.fn(), invoke: vi.fn() }));
 
+import { convertFileSrc } from "@tauri-apps/api/core";
+
 import {
   FREEZE_TIMEOUT_MS,
   freezeWatchdog,
   handleWidgetMessage,
   readTheme,
   routeWidgetMessage,
+  widgetFileUrl,
   widgetUrl,
   type WidgetMessageHandlers,
 } from "./widget-frame";
+
+describe("widgetFileUrl", () => {
+  it("puts the file under the widget's own host on Windows and on macOS, each segment encoded", () => {
+    vi.mocked(convertFileSrc).mockReturnValueOnce("http://widget.localhost/");
+    expect(widgetFileUrl("probe-a", "icons/my icon.svg")).toBe("http://widget.probe-a.localhost/icons/my%20icon.svg");
+    vi.mocked(convertFileSrc).mockReturnValueOnce("widget://localhost/");
+    expect(widgetFileUrl("probe-b", "icon.svg")).toBe("widget://probe-b.localhost/icon.svg");
+  });
+});
 
 describe("widgetUrl", () => {
   it("puts the widget id in the Windows host", () => {

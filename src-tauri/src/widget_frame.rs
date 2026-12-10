@@ -24,11 +24,30 @@ const PROBE_FILES: &[File] = &[
         "text/javascript; charset=utf-8",
         include_str!("../widget-probe/probe.js"),
     ),
+    (
+        "icon.svg",
+        SVG_CONTENT_TYPE,
+        include_str!("../widget-probe/icon.svg"),
+    ),
 ];
+
+/// The content type of a served `.svg` file.
+const SVG_CONTENT_TYPE: &str = "image/svg+xml";
 
 /// The files served for each widget id. Only an id that is also a known
 /// widget is served.
 const WIDGET_FILES: &[(&str, &[File])] = &[("probe-a", PROBE_FILES), ("probe-b", PROBE_FILES)];
+
+/// Returns the paths, without the leading `/`, of the files served for widget
+/// `widget_id`; none for an id that has no files. Whether the id is a known
+/// widget is not checked.
+pub fn served_paths(widget_id: &str) -> Vec<&'static str> {
+    WIDGET_FILES
+        .iter()
+        .find(|(id, _)| *id == widget_id)
+        .map(|(_, files)| files.iter().map(|(name, _, _)| *name).collect())
+        .unwrap_or_default()
+}
 
 /// The host suffix every widget host ends with, after the widget id.
 const HOST_SUFFIX: &str = ".localhost";
@@ -73,7 +92,8 @@ fn widget_of_host(host: Option<&str>) -> Option<(&'static str, &'static [File])>
 /// Nothing is read from the disk. Every answer carries
 /// `X-Content-Type-Options: nosniff` and the [`csp`] of its widget, or the
 /// one without script nor style source when the host names no known widget.
-/// The query is never read.
+/// A served `.svg` file also carries `Access-Control-Allow-Origin: *`, so the
+/// app page may load it as a CSS mask. The query is never read.
 pub fn respond(host: Option<&str>, path: &str) -> Response<Vec<u8>> {
     let widget = widget_of_host(host);
     let builder = Response::builder()
@@ -85,10 +105,17 @@ pub fn respond(host: Option<&str>, path: &str) -> Response<Vec<u8>> {
     let name = path.strip_prefix('/').unwrap_or(path);
     let file = widget.and_then(|(_, files)| files.iter().find(|(file, _, _)| *file == name));
     let response = match file {
-        Some((_, content_type, body)) => builder
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, *content_type)
-            .body(body.as_bytes().to_vec()),
+        Some((_, content_type, body)) => {
+            let builder = builder
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, *content_type);
+            let builder = if *content_type == SVG_CONTENT_TYPE {
+                builder.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            } else {
+                builder
+            };
+            builder.body(body.as_bytes().to_vec())
+        }
         None => builder.status(StatusCode::NOT_FOUND).body(Vec::new()),
     };
     response.expect("a response built from valid headers is valid")
@@ -188,7 +215,56 @@ base-uri 'none'; form-action 'none'";
         known.sort_unstable();
         assert_eq!(served, known);
         let names: Vec<&str> = PROBE_FILES.iter().map(|(name, _, _)| *name).collect();
-        assert_eq!(names, ["index.html", "probe.js"]);
+        assert_eq!(names, ["index.html", "probe.js", "icon.svg"]);
+    }
+
+    #[test]
+    fn serves_the_icon_as_svg_readable_from_another_origin() {
+        for id in ["probe-a", "probe-b"] {
+            let response = respond(Some(&format!("{id}.localhost")), "/icon.svg");
+            assert_eq!(response.status(), StatusCode::OK, "{id}");
+            assert_eq!(
+                header_of(&response, header::CONTENT_TYPE),
+                Some("image/svg+xml")
+            );
+            assert_eq!(
+                header_of(&response, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+                Some("*")
+            );
+            assert_eq!(
+                header_of(&response, header::X_CONTENT_TYPE_OPTIONS),
+                Some("nosniff")
+            );
+            assert_eq!(
+                response.body(),
+                include_str!("../widget-probe/icon.svg").as_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_served_svg_is_readable_from_another_origin() {
+        for (host, path) in [
+            ("probe-a.localhost", "/index.html"),
+            ("probe-a.localhost", "/probe.js"),
+            ("probe-a.localhost", "/missing.svg"),
+            ("probe-c.localhost", "/icon.svg"),
+        ] {
+            let response = respond(Some(host), path);
+            assert!(
+                header_of(&response, header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none(),
+                "{host} {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_served_paths_are_the_files_of_the_widget() {
+        assert_eq!(
+            served_paths("probe-a"),
+            ["index.html", "probe.js", "icon.svg"]
+        );
+        assert!(served_paths("probe-c").is_empty());
     }
 
     #[test]

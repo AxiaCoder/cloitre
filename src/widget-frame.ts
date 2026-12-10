@@ -85,6 +85,15 @@ export function widgetUrl(widgetId: string, pageUrl: string): string {
   return `${match[1]}${widgetId}.localhost/${pageUrl.slice(match[0].length)}`;
 }
 
+/**
+ * The address of file `path` of widget `widgetId` under the widget's own host,
+ * each segment of `path` percent-encoded: `http://widget.<id>.localhost/<path>`
+ * on Windows, `widget://<id>.localhost/<path>` on macOS.
+ */
+export function widgetFileUrl(widgetId: string, path: string): string {
+  return widgetUrl(widgetId, convertFileSrc("", "widget")) + path.split("/").map(encodeURIComponent).join("/");
+}
+
 /** The theme given to a widget: the value of each of `names` in `style`, trimmed. */
 export function readTheme(
   style: Pick<CSSStyleDeclaration, "getPropertyValue">,

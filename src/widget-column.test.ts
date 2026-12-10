@@ -9,7 +9,6 @@ import {
   entryOf,
   followList,
   frameReloaded,
-  initialOf,
   MIN_PANEL_WIDTH,
   parseWidgetList,
   scopeLabel,
@@ -19,9 +18,9 @@ import {
   type WidgetEntry,
 } from "./widget-column";
 
-const projectA: WidgetEntry = { status: "ready", id: "pull-requests", name: "Pull requests", scope: "project" };
-const globalB: WidgetEntry = { status: "ready", id: "clock", name: "clock", scope: "global" };
-const projectC: WidgetEntry = { status: "ready", id: "issues", name: "Issues", scope: "project" };
+const projectA: WidgetEntry = { status: "ready", id: "pull-requests", name: "Pull requests", label: "PRs", icon: "icon.svg", scope: "project" };
+const globalB: WidgetEntry = { status: "ready", id: "clock", name: "clock", label: "Clock", icon: "icons/clock.svg", scope: "global" };
+const projectC: WidgetEntry = { status: "ready", id: "issues", name: "Issues", label: "Issues", icon: "icon.svg", scope: "project" };
 const refusedD: WidgetEntry = { status: "refused", name: "Unnamed widget", reason: "the widget scope is missing" };
 
 describe("parseWidgetList", () => {
@@ -39,18 +38,12 @@ describe("parseWidgetList", () => {
         { status: "other", name: "X", reason: "" },
         { status: "refused", reason: "the widget scope is missing" },
         { status: "ready", id: "x", scope: "global" },
+        { status: "ready", id: "x", name: "X", icon: "icon.svg", scope: "global" },
+        { status: "ready", id: "x", name: "X", label: "X", scope: "global" },
         projectA,
       ]),
     ).toEqual([projectA]);
     expect(parseWidgetList({})).toEqual([]);
-  });
-});
-
-describe("initialOf", () => {
-  it("gives the first letter upper-cased", () => {
-    expect(initialOf("clock")).toBe("C");
-    expect(initialOf("  élan")).toBe("É");
-    expect(initialOf("")).toBe("?");
   });
 });
 
@@ -59,7 +52,7 @@ describe("columnLayout", () => {
     const layout = columnLayout([globalB, projectA, refusedD, projectC], new Set());
     expect(layout.project.map((item) => item.key)).toEqual(["pull-requests", "issues"]);
     expect(layout.global.map((item) => item.key)).toEqual(["clock", "refused:2"]);
-    expect(layout.global[0]?.initial).toBe("C");
+    expect(layout.global.map((item) => item.label)).toEqual(["Clock", "Unnamed widget"]);
   });
 
   it("leaves hidden widgets out", () => {
@@ -149,13 +142,13 @@ describe("followList", () => {
   });
 
   it("moves to the widget of the same name when a refused one now starts", () => {
-    const fixed: WidgetEntry = { status: "ready", id: "fixed", name: "Unnamed widget", scope: "global" };
+    const fixed: WidgetEntry = { status: "ready", id: "fixed", name: "Unnamed widget", label: "Fixed", icon: "icon.svg", scope: "global" };
     const state = toggleWidget(EMPTY_COLUMN, "refused:1");
     expect(followList(state, [projectA, refusedD], [projectA, fixed]).open).toBe("fixed");
   });
 
   it("keeps the open widget by its id when another widget has the same name", () => {
-    const twin: WidgetEntry = { status: "ready", id: "issues-copy", name: "Issues", scope: "global" };
+    const twin: WidgetEntry = { status: "ready", id: "issues-copy", name: "Issues", label: "Issues", icon: "icon.svg", scope: "global" };
     const state = toggleWidget(EMPTY_COLUMN, "issues");
     expect(followList(state, [projectC], [twin, projectC]).open).toBe("issues");
   });
