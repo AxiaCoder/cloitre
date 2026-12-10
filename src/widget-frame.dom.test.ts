@@ -148,6 +148,44 @@ describe("createWidgetFrame", () => {
     expect(recoverCalls()).toBe(1);
   });
 
+  it("stops watching a disposed frame", async () => {
+    invokeMock.mockReturnValue(deferred().promise);
+    frame.load(undefined);
+
+    frame.dispose();
+    await vi.advanceTimersByTimeAsync(2 * FREEZE_TIMEOUT_MS);
+
+    expect(recoverCalls()).toBe(0);
+  });
+
+  it("ignores a recovery that succeeds after the frame was disposed", async () => {
+    const recovery = deferred();
+    invokeMock.mockReturnValue(recovery.promise);
+    frame.load(undefined);
+    await vi.advanceTimersByTimeAsync(FREEZE_TIMEOUT_MS);
+    expect(recoverCalls()).toBe(1);
+
+    frame.dispose();
+    const loadingsBefore = loadings;
+    recovery.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(loadings).toBe(loadingsBefore);
+  });
+
+  it("ignores a recovery that Rust refuses after the frame was disposed", async () => {
+    const recovery = deferred();
+    invokeMock.mockReturnValue(recovery.promise);
+    frame.load(undefined);
+    await vi.advanceTimersByTimeAsync(FREEZE_TIMEOUT_MS);
+
+    frame.dispose();
+    recovery.reject(new Error("no renderer process"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(statuses[statuses.length - 1]).toEqual({ kind: "recovering" });
+  });
+
   it("tells the panel of every load, the one after a recovery included", async () => {
     invokeMock.mockResolvedValue(undefined);
     frame.load(undefined);
