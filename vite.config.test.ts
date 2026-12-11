@@ -7,7 +7,19 @@ import { build, type Rollup } from "vite";
 
 const configFile = join(dirname(fileURLToPath(import.meta.url)), "vite.config.ts");
 
-const SMALL_ASSETS = { "small.woff2": 1, "small.woff": 2, "small.png": 3 } as const;
+const SMALL_FONTS = {
+  "small.woff2": ["woff2", 1],
+  "small.woff": ["woff", 2],
+  "small.ttf": ["truetype", 3],
+  "small.otf": ["opentype", 4],
+  "small.eot": ["embedded-opentype", 5],
+  "upper.WOFF2": ["woff2", 6],
+} as const;
+
+const SMALL_ASSETS = {
+  ...Object.fromEntries(Object.entries(SMALL_FONTS).map(([name, [, fill]]) => [name, fill])),
+  "small.png": 7,
+};
 
 const INDEX_HTML = `<!doctype html>
 <html>
@@ -18,7 +30,9 @@ const INDEX_HTML = `<!doctype html>
 
 const STYLE_CSS = `@font-face {
   font-family: "Small";
-  src: url("./small.woff2") format("woff2"), url("./small.woff") format("woff");
+  src: ${Object.entries(SMALL_FONTS)
+    .map(([name, [format]]) => `url("./${name}") format("${format}")`)
+    .join(", ")};
 }
 body {
   font-family: "Small";
@@ -72,8 +86,10 @@ describe("the production build", () => {
     const files = await buildFixture();
     const css = emittedCss(files);
 
-    expect(css).not.toContain("data:font");
-    expect(files.map((file) => file.fileName).filter((name) => /\.woff2?$/.test(name))).toHaveLength(2);
+    expect(css).not.toMatch(/data:(?!image\/png)/);
+    expect(
+      files.map((file) => file.fileName).filter((name) => /\.(woff2?|ttf|otf|eot)$/i.test(name)),
+    ).toHaveLength(Object.keys(SMALL_FONTS).length);
   }, 30_000);
 
   it("still inlines an image under 4 KB as a data URL", async () => {

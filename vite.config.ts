@@ -6,10 +6,11 @@ const host = process.env.TAURI_DEV_HOST;
  * Whether the build may inline an asset as a `data:` URL: never for a font,
  * which the CSP only loads from the app itself; Vite's size rule otherwise.
  * @param filePath - The asset's path.
- * @returns `false` for a `.woff` or `.woff2` file, `undefined` to defer to Vite.
+ * @returns `false` for a `.woff`, `.woff2`, `.ttf`, `.otf` or `.eot` file, any case,
+ * `undefined` to defer to Vite.
  */
 function inlineAsset(filePath: string): false | undefined {
-  return /\.woff2?$/i.test(filePath) ? false : undefined;
+  return /\.(woff2?|ttf|otf|eot)$/i.test(filePath) ? false : undefined;
 }
 
 // https://vite.dev/config/
