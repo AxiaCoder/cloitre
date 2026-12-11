@@ -36,11 +36,11 @@
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
         "connect-src": "ipc: http://ipc.localhost ws://localhost:1420",
-        "img-src": "'self' http://widget.probe-a.localhost http://widget.probe-b.localhost widget:",
+        "img-src": "'self' http://widget.github.localhost http://widget.probe-a.localhost http://widget.probe-b.localhost widget:",
         "object-src": "'none'",
         "base-uri": "'none'",
         "form-action": "'none'",
-        "frame-src": "http://widget.probe-a.localhost http://widget.probe-b.localhost widget:"
+        "frame-src": "http://widget.github.localhost http://widget.probe-a.localhost http://widget.probe-b.localhost widget:"
       },
       "dangerousDisableAssetCspModification": ["style-src"]
     }

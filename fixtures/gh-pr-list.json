@@ -1,0 +1,42 @@
+{
+  "list": {
+    "exitCode": 0,
+    "stdout": "[{\"author\":{\"is_bot\":true,\"login\":\"app/dependabot\"},\"number\":115,\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"completedAt\":\"2026-12-09T17:52:57Z\",\"conclusion\":\"SUCCESS\",\"detailsUrl\":\"https://github.com/example/repo/actions/runs/1/job/1\",\"name\":\"checks\",\"startedAt\":\"2026-12-09T17:49:31Z\",\"status\":\"COMPLETED\",\"workflowName\":\"Checks\"}],\"title\":\"chore(deps): Bump cross-spawn from 7.0.6 to 7.1.2\",\"url\":\"https://github.com/example/repo/pull/115\"}]\n",
+    "stderr": ""
+  },
+  "empty": {
+    "exitCode": 0,
+    "stdout": "[]\n",
+    "stderr": ""
+  },
+  "notARepository": {
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "failed to run git: fatal: not a git repository\n"
+  },
+  "noRemote": {
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "no git remotes found\n"
+  },
+  "noGithubRemote": {
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "none of the git remotes configured for this repository point to a known GitHub host\n"
+  },
+  "signedOut": {
+    "exitCode": 4,
+    "stdout": "",
+    "stderr": "To get started with GitHub CLI, please run:  gh auth login\n"
+  },
+  "offline": {
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "Post \"https://api.github.com/graphql\": proxyconnect tcp: dial tcp 127.0.0.1:9: connectex: No connection could be made because the target machine actively refused it.\n"
+  },
+  "expired": {
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "HTTP 401: Bad credentials (https://api.github.com/graphql)\nTry authenticating with:  gh auth login -h github.com\n"
+  }
+}

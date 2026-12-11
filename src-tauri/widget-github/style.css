@@ -1,0 +1,155 @@
+:root {
+  color-scheme: dark;
+  --row: #1d2440;
+  --muted: #959fc4;
+  --passed: #6cc29a;
+  --failed: #e07a6a;
+  --running: #8ec5f2;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 10px;
+  background: var(--ink-1, #141a30);
+  color: var(--text, #dfe3f3);
+  font: 13px/1.4 "IBM Plex Sans", system-ui, sans-serif;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+#refresh {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+#refresh:hover,
+#refresh:focus-visible {
+  background: var(--row);
+  color: var(--text, #dfe3f3);
+}
+
+#refresh svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#waiting {
+  margin: 0;
+  color: var(--muted);
+}
+
+#error {
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px solid var(--crit, var(--failed));
+  border-radius: 6px;
+}
+
+#error p {
+  margin: 0 0 4px;
+}
+
+#error .error-title {
+  font-weight: 500;
+}
+
+#error code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+#list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pr {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--row);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pr:hover,
+.pr:focus-visible {
+  outline: 1px solid var(--muted);
+}
+
+.dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 4px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+}
+
+.dot-passed {
+  border-color: var(--passed);
+  background: var(--passed);
+}
+
+.dot-failed {
+  border-color: var(--failed);
+  background: var(--failed);
+}
+
+.dot-running {
+  border-color: var(--running);
+}
+
+.pr-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pr-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.pr-meta {
+  font-size: 11px;
+  color: var(--muted);
+}

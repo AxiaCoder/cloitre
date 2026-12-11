@@ -18,6 +18,7 @@ pub const MAX_LABEL_CHARS: usize = 8;
 
 /// The manifests of the known widgets, embedded in the binary.
 const EMBEDDED_MANIFESTS: &[&str] = &[
+    include_str!("../widget-github/manifest.json"),
     include_str!("../widget-probe/probe-a.manifest.json"),
     include_str!("../widget-probe/probe-b.manifest.json"),
 ];
@@ -569,7 +570,7 @@ mod tests {
             .into_iter()
             .map(|widget| widget.id)
             .collect();
-        assert_eq!(ids, ["probe-a", "probe-b"]);
+        assert_eq!(ids, ["github", "probe-a", "probe-b"]);
     }
 
     #[test]
@@ -907,7 +908,7 @@ mod tests {
     }
 
     #[test]
-    fn every_embedded_probe_has_its_label_and_a_served_icon() {
+    fn every_embedded_widget_has_its_label_and_a_served_icon() {
         let labels: Vec<(String, String)> = known_widgets()
             .into_iter()
             .map(|widget| (widget.label, widget.icon))
@@ -915,6 +916,7 @@ mod tests {
         assert_eq!(
             labels,
             [
+                ("PRs".to_owned(), "icon.svg".to_owned()),
                 ("Probe A".to_owned(), "icon.svg".to_owned()),
                 ("Probe B".to_owned(), "icon.svg".to_owned())
             ]
@@ -961,12 +963,51 @@ mod tests {
     }
 
     #[test]
-    fn the_embedded_probes_are_one_project_and_one_global_widget() {
-        let scopes: Vec<WidgetScope> = known_widgets()
+    fn the_embedded_widgets_are_github_and_a_probe_in_projects_and_a_global_probe() {
+        let scopes: Vec<(String, WidgetScope)> = known_widgets()
             .into_iter()
-            .map(|widget| widget.scope)
+            .map(|widget| (widget.id, widget.scope))
             .collect();
-        assert_eq!(scopes, [WidgetScope::Project, WidgetScope::Global]);
+        assert_eq!(
+            scopes,
+            [
+                ("github".to_owned(), WidgetScope::Project),
+                ("probe-a".to_owned(), WidgetScope::Project),
+                ("probe-b".to_owned(), WidgetScope::Global)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_github_widget_runs_only_the_open_pull_request_list_and_opens_only_github() {
+        let github = parse_manifest(include_str!("../widget-github/manifest.json")).unwrap();
+        assert_eq!(github.id, "github");
+        let commands: Vec<(&str, Vec<&str>)> = github
+            .commands
+            .iter()
+            .map(|(id, line)| (id.as_str(), line.iter().map(String::as_str).collect()))
+            .collect();
+        assert_eq!(
+            commands,
+            [(
+                "prs",
+                vec![
+                    "gh",
+                    "pr",
+                    "list",
+                    "--state",
+                    "open",
+                    "--json",
+                    "number,title,author,url,statusCheckRollup"
+                ]
+            )]
+        );
+        let links: Vec<(&str, &str)> = github
+            .links
+            .iter()
+            .map(|(id, url)| (id.as_str(), url.as_str()))
+            .collect();
+        assert_eq!(links, [("github", "https://github.com/")]);
     }
 
     #[test]
@@ -1062,7 +1103,7 @@ mod tests {
                 WidgetEntry::Refused { .. } => None,
             })
             .collect();
-        assert_eq!(ids, ["probe-a", "probe-b"]);
+        assert_eq!(ids, ["github", "probe-a", "probe-b"]);
     }
 
     #[test]
