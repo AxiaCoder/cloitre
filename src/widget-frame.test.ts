@@ -9,8 +9,10 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   FREEZE_TIMEOUT_MS,
   freezeWatchdog,
+  GENERIC_REFUSAL_CODE,
   handleWidgetMessage,
   readTheme,
+  refusalOf,
   routeWidgetMessage,
   widgetFileUrl,
   widgetUrl,
@@ -74,16 +76,32 @@ describe("routeWidgetMessage", () => {
   it("refuses what the contract refuses, a malformed probes report included", () => {
     expect(routeWidgetMessage({ type: "exec" })).toEqual({
       kind: "refused",
-      reply: { type: "refused", request: "unknown", reason: "unknown message type" },
+      reply: { type: "refused", request: "unknown", code: "unknown-type", reason: "unknown message type" },
     });
     expect(routeWidgetMessage({ type: "probes", results: "none" })).toEqual({
       kind: "refused",
-      reply: { type: "refused", request: "unknown", reason: "unknown message type" },
+      reply: { type: "refused", request: "unknown", code: "unknown-type", reason: "unknown message type" },
     });
     expect(routeWidgetMessage({ type: "run" })).toEqual({
       kind: "refused",
-      reply: { type: "refused", request: "run", reason: "missing or invalid field commandId" },
+      reply: { type: "refused", request: "run", code: "invalid-field", reason: "missing or invalid field commandId" },
     });
+  });
+});
+
+describe("refusalOf", () => {
+  it("reads the code and reason of a structured Rust refusal", () => {
+    expect(refusalOf({ code: "timed-out", reason: "the command ran longer than 20s and was stopped" })).toEqual({
+      code: "timed-out",
+      reason: "the command ran longer than 20s and was stopped",
+    });
+  });
+
+  it("falls back to the generic code for a refusal without a code and reason", () => {
+    expect(refusalOf("no widget")).toEqual({ code: GENERIC_REFUSAL_CODE, reason: "no widget" });
+    expect(refusalOf(new Error("broken"))).toEqual({ code: GENERIC_REFUSAL_CODE, reason: "broken" });
+    expect(refusalOf({ code: 3, reason: "odd" })).toEqual({ code: GENERIC_REFUSAL_CODE, reason: "odd" });
+    expect(refusalOf(null)).toEqual({ code: GENERIC_REFUSAL_CODE, reason: "null" });
   });
 });
 
@@ -117,46 +135,55 @@ describe("handleWidgetMessage", () => {
   it("refuses a probes report, which is outside the contract", async () => {
     const { handlers, calls } = recorder();
     await handleWidgetMessage({ type: "probes", results: [] }, handlers);
-    expect(calls).toEqual([["reply", { type: "refused", request: "unknown", reason: "unknown message type" }]]);
+    expect(calls).toEqual([["reply", { type: "refused", request: "unknown", code: "unknown-type", reason: "unknown message type" }]]);
   });
 
   it("answers a refused message on the port", async () => {
     const { handlers, calls } = recorder();
     await handleWidgetMessage("hi", handlers);
-    expect(calls).toEqual([["reply", { type: "refused", request: "unknown", reason: "the message is not an object" }]]);
+    expect(calls).toEqual([["reply", { type: "refused", request: "unknown", code: "not-an-object", reason: "the message is not an object" }]]);
   });
 
-  it("forwards run to Rust and sends its refusal back", async () => {
-    const { handlers, calls } = recorder("the widget declares no command \"rm\"");
+  it("forwards run to Rust and sends its refusal back with its code", async () => {
+    const { handlers, calls } = recorder({ code: "undeclared-command", reason: 'the widget declares no command "rm"' });
     await handleWidgetMessage({ type: "run", commandId: "rm" }, handlers);
     expect(calls).toEqual([
       ["request", "run", "rm"],
-      ["reply", { type: "refused", request: "run", reason: 'the widget declares no command "rm"' }],
+      ["reply", { type: "refused", request: "run", code: "undeclared-command", reason: 'the widget declares no command "rm"' }],
     ]);
   });
 
-  it("forwards open to Rust and sends an Error refusal back as its message", async () => {
+  it("forwards open to Rust and sends an Error refusal back as its message with the generic code", async () => {
     const { handlers, calls } = recorder(new Error("not supported on this platform"));
     await handleWidgetMessage({ type: "open", linkId: "home", url: "https://example.com/a" }, handlers);
     expect(calls).toEqual([
       ["request", "open", "home", "https://example.com/a"],
-      ["reply", { type: "refused", request: "open", reason: "not supported on this platform" }],
+      ["reply", { type: "refused", request: "open", code: "refused", reason: "not supported on this platform" }],
     ]);
   });
 
   it("forwards open to Rust and sends its undeclared link refusal back", async () => {
-    const { handlers, calls } = recorder('the widget declares no link "admin"');
+    const { handlers, calls } = recorder({ code: "undeclared-link", reason: 'the widget declares no link "admin"' });
     await handleWidgetMessage({ type: "open", linkId: "admin", url: "https://example.com/" }, handlers);
     expect(calls).toEqual([
       ["request", "open", "admin", "https://example.com/"],
-      ["reply", { type: "refused", request: "open", reason: 'the widget declares no link "admin"' }],
+      ["reply", { type: "refused", request: "open", code: "undeclared-link", reason: 'the widget declares no link "admin"' }],
+    ]);
+  });
+
+  it("sends a string refusal back with the generic code", async () => {
+    const { handlers, calls } = recorder("the command could not be run: denied");
+    await handleWidgetMessage({ type: "run", commandId: "echo" }, handlers);
+    expect(calls).toEqual([
+      ["request", "run", "echo"],
+      ["reply", { type: "refused", request: "run", code: GENERIC_REFUSAL_CODE, reason: "the command could not be run: denied" }],
     ]);
   });
 
   it("answers an unknown message type without asking Rust", async () => {
     const { handlers, calls } = recorder();
     await handleWidgetMessage({ type: "exec", command: "rm" }, handlers);
-    expect(calls).toEqual([["reply", { type: "refused", request: "unknown", reason: "unknown message type" }]]);
+    expect(calls).toEqual([["reply", { type: "refused", request: "unknown", code: "unknown-type", reason: "unknown message type" }]]);
   });
 
   it("answers an accepted run with its result", async () => {
@@ -173,7 +200,7 @@ describe("handleWidgetMessage", () => {
     await handleWidgetMessage({ type: "run", commandId: "echo" }, handlers);
     expect(calls).toEqual([
       ["request", "run", "echo"],
-      ["reply", { type: "refused", request: "run", reason: "the command returned no readable result" }],
+      ["reply", { type: "refused", request: "run", code: "unreadable-result", reason: "the command returned no readable result" }],
     ]);
   });
 

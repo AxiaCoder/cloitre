@@ -238,6 +238,57 @@ impl Serialize for AppError {
     }
 }
 
+impl AppError {
+    /// The short, stable code a widget reads in a refusal of its request, in
+    /// kebab-case: one per widget refusal, `project-folder-refused` for the
+    /// refusals of a project folder, `refused` for any other error.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    pub fn widget_code(&self) -> &'static str {
+        match self {
+            Self::UnknownWidget(_) => "unknown-widget",
+            Self::UndeclaredCommand(_) => "undeclared-command",
+            Self::UndeclaredLink(_) => "undeclared-link",
+            Self::AddressOutsideLink(_) => "address-outside-link",
+            Self::NoProjectToRun => "no-project",
+            Self::ProgramNotFound(_) => "program-not-found",
+            Self::BatchProgramRefused(_) => "batch-program-refused",
+            Self::ProgramNotExe(_) => "program-not-exe",
+            Self::CommandAlreadyRunning(_) => "already-running",
+            Self::CommandTimedOut(_) => "timed-out",
+            Self::CommandFailed(_) => "command-failed",
+            Self::OpenNotSupported => "open-not-supported",
+            Self::OpenFailed(_) => "open-failed",
+            Self::FolderNotAbsolute
+            | Self::FolderNotFound
+            | Self::NotADirectory
+            | Self::FolderNotRegistered
+            | Self::ProjectFolderMissing(_) => "project-folder-refused",
+            _ => "refused",
+        }
+    }
+}
+
+/// The refusal of a widget request, as the webview receives it: the
+/// [`AppError::widget_code`] of the error and its `Display` text as `reason`.
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct WidgetRefusal {
+    /// Short, stable code a widget can react to.
+    pub code: &'static str,
+    /// Message readable by the widget author.
+    pub reason: String,
+}
+
+impl From<AppError> for WidgetRefusal {
+    /// Builds the refusal of `error`, with its code and its message.
+    fn from(error: AppError) -> Self {
+        Self {
+            code: error.widget_code(),
+            reason: error.to_string(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,6 +439,65 @@ mod tests {
         assert_eq!(
             AppError::ProjectsReadOnly.to_string(),
             "the project list is read-only until the app restarts: its file could not be loaded nor copied aside"
+        );
+    }
+
+    #[test]
+    fn each_widget_refusal_has_its_code() {
+        for (error, code) in [
+            (AppError::UnknownWidget("x".into()), "unknown-widget"),
+            (
+                AppError::UndeclaredCommand("x".into()),
+                "undeclared-command",
+            ),
+            (AppError::UndeclaredLink("x".into()), "undeclared-link"),
+            (
+                AppError::AddressOutsideLink("x".into()),
+                "address-outside-link",
+            ),
+            (AppError::NoProjectToRun, "no-project"),
+            (AppError::ProgramNotFound("git".into()), "program-not-found"),
+            (
+                AppError::BatchProgramRefused("npm".into()),
+                "batch-program-refused",
+            ),
+            (AppError::ProgramNotExe("npm".into()), "program-not-exe"),
+            (
+                AppError::CommandAlreadyRunning("x".into()),
+                "already-running",
+            ),
+            (
+                AppError::CommandTimedOut(std::time::Duration::from_secs(20)),
+                "timed-out",
+            ),
+            (AppError::CommandFailed("denied".into()), "command-failed"),
+            (AppError::OpenNotSupported, "open-not-supported"),
+            (AppError::OpenFailed("denied".into()), "open-failed"),
+            (AppError::FolderNotAbsolute, "project-folder-refused"),
+            (AppError::FolderNotFound, "project-folder-refused"),
+            (AppError::NotADirectory, "project-folder-refused"),
+            (AppError::FolderNotRegistered, "project-folder-refused"),
+            (
+                AppError::ProjectFolderMissing("alpha".into()),
+                "project-folder-refused",
+            ),
+            (AppError::UnknownTab(1), "refused"),
+        ] {
+            assert_eq!(error.widget_code(), code, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn widget_refusal_serializes_code_and_reason() {
+        let json =
+            serde_json::to_value(WidgetRefusal::from(AppError::ProgramNotFound("git".into())))
+                .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "code": "program-not-found",
+                "reason": "the program \"git\" is not on the PATH",
+            })
         );
     }
 }

@@ -192,7 +192,9 @@ pub fn recording_mark(recordings: State<'_, RecordingRegistry>, id: u32) -> Resu
 ///
 /// # Errors
 /// The errors of [`crate::widget_requests::carry_out`];
-/// [`AppError::CommandFailed`] when the blocking thread panics.
+/// [`AppError::CommandFailed`] when the blocking thread panics. Each one
+/// reaches the webview as a [`crate::error::WidgetRefusal`], an object with a
+/// `code` and a `reason`, not as a string.
 #[cfg(debug_assertions)]
 #[tauri::command]
 pub async fn widget_request(
@@ -202,7 +204,7 @@ pub async fn widget_request(
     id: String,
     url: Option<String>,
     project_path: Option<String>,
-) -> Result<Option<crate::widget_requests::RunOutput>, AppError> {
+) -> Result<Option<crate::widget_requests::RunOutput>, crate::error::WidgetRefusal> {
     let request = crate::widget_requests::WidgetRequest {
         widget_id,
         kind,
@@ -220,7 +222,9 @@ pub async fn widget_request(
         )
     })
     .await
-    .map_err(|error| AppError::CommandFailed(error.to_string()))?
+    .map_err(|error| AppError::CommandFailed(error.to_string()))
+    .and_then(|result| result)
+    .map_err(crate::error::WidgetRefusal::from)
 }
 
 /// Lists the known widgets in the order of their embedded manifests: each one

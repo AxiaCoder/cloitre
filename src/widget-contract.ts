@@ -33,10 +33,14 @@ export interface ResultMessage {
 /** The type of a widget message, or `unknown` when the message has no known type. */
 export type RefusedRequest = WidgetMessage["type"] | "unknown";
 
-/** Answer to a widget message that is malformed or not allowed. */
+/**
+ * Answer to a widget message that is malformed or not allowed. `code` is short
+ * and stable, for the widget to react to; `reason` is for the widget author to read.
+ */
 export interface RefusedMessage {
   type: "refused";
   request: RefusedRequest;
+  code: string;
   reason: string;
 }
 
@@ -98,23 +102,23 @@ function isWidgetMessageType(type: unknown): type is WidgetMessage["type"] {
  */
 export function parseWidgetMessage(data: unknown): WidgetMessage | RefusedMessage {
   if (typeof data !== "object" || data === null || Array.isArray(data)) {
-    return refused("unknown", "the message is not an object");
+    return refused("unknown", "not-an-object", "the message is not an object");
   }
   const fields = data as Record<string, unknown>;
   const type = fields.type;
   if (!isWidgetMessageType(type)) {
-    return refused("unknown", "unknown message type");
+    return refused("unknown", "unknown-type", "unknown message type");
   }
   const expected = FIELDS[type];
   const unexpected = Object.keys(fields).find(
     (key) => key !== "type" && !expected.some(([field]) => field === key),
   );
   if (unexpected !== undefined) {
-    return refused(type, `unexpected field ${unexpected}`);
+    return refused(type, "unexpected-field", `unexpected field ${unexpected}`);
   }
   const invalid = expected.find(([field, fieldType]) => typeof fields[field] !== fieldType);
   if (invalid !== undefined) {
-    return refused(type, `missing or invalid field ${invalid[0]}`);
+    return refused(type, "invalid-field", `missing or invalid field ${invalid[0]}`);
   }
   const text = (field: string): string => fields[field] as string;
   switch (type) {
@@ -150,7 +154,10 @@ export function resultMessage(commandId: string, exitCode: number, stdout: strin
   return { type: "result", commandId, exitCode, stdout, stderr };
 }
 
-/** Builds the refusal of a widget message of type `request`, with a reason readable by the widget author. */
-export function refused(request: RefusedRequest, reason: string): RefusedMessage {
-  return { type: "refused", request, reason };
+/**
+ * Builds the refusal of a widget message of type `request`, with its short
+ * stable `code` and a reason readable by the widget author.
+ */
+export function refused(request: RefusedRequest, code: string, reason: string): RefusedMessage {
+  return { type: "refused", request, code, reason };
 }

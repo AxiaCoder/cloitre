@@ -238,8 +238,8 @@ Registered in a development build only, like the `recording_*` commands; its `al
 - **Arguments**: `widgetId` (string), `kind` (`"run"` or `"open"`), `id` (string, a command id for `run`, a link id for `open`), `url` (optional string: the address to open, required for `open`, ignored for `run`), `projectPath` (optional string: the folder of the project the widget is shown for, required for `run`, ignored for `open`).
 - **`run`**: runs exactly the command line the manifest declares under `id`, the first element as the program, the others as its arguments; nothing the webview sends is added to it. No shell. The program is looked up on the app's `PATH`, as `claude` is (on Windows only names with a `PATHEXT` extension), without any fallback location. On Windows the path found loses the trailing dots and spaces of its last component, as Win32 reads a file name: that path is the one judged and the one started, so a name written `tool.cmd.` or `tool.cmd ` is judged as the `tool.cmd` Windows opens. The path is not resolved further, so an app execution alias of `WindowsApps` (`winget.exe`, `python.exe`) is found and started. On Windows only an `.exe` file runs: the last component of that path must end with `.exe` (any case) and hold no `:`; anything else (`.cmd`, `.bat`, `.com`, `.ps1`, a name without extension, a file stream such as `tool.exe::$DATA`) is refused and never started. A `:` in the last component of the manifest's name is refused before the lookup, so a stream is refused even when it is not found. Elsewhere a path that names a `.cmd` or `.bat` file (any case) is refused. `projectPath` is checked as a launch checks a project's folder: canonical path, the folder of a registered project. The process starts in that folder, stdin closed, and on Windows with `CREATE_NO_WINDOW`, so no console shows. Each output stream keeps its first 1 MiB (1048576 bytes, `OUTPUT_LIMIT`), each on its own; the rest is read and dropped. A process still running after 20 seconds (`TIME_LIMIT`), or whose outputs are not closed by the later of the 20-second deadline and 500 ms after its end (`READ_MARGIN`: a child that holds the outputs after the command ended is waited for until the deadline, and a command that ends just before the limit still gets 500 ms to have its outputs read), is killed and the request refused. On Windows the process starts suspended, is put in a job object that stops every process in it when it closes and lets none break away, then resumes; the job is closed when the request returns, timed out or not, so every process the command started and that still runs is ended with it, one that holds the outputs open included. Elsewhere only the process started is killed: its children are not. A widget runs one command at a time: a second `run` of the same `widgetId` before the first one returns is refused.
 - **`open`**: opens in the default browser the address Rust parsed, as the URL library writes it back (`https://github.com/a/../b/` opens `https://github.com/b/`), never the string received. On Windows through `rundll32.exe url.dll,OpenURL` from the system folder, by full path, started without waiting for it.
-- **Returns**: for `run`, `{ "exitCode": <number>, "stdout": "<text>", "stderr": "<text>" }`, the outputs read as UTF-8 with invalid bytes replaced, `exitCode` -1 when the process has none; the webview sends it to the widget as a `result` message, or a `refused` message with the reason `the command returned no readable result` when the reply does not have this shape. For `open`, `null`.
-- **Refuses**, with one of these reasons: `no widget with id "<widgetId>"` (no known widget has this id), `the widget declares no command "<id>"` (`run` of a command the manifest does not declare), `the widget declares no link "<id>"` (`open` of a link the manifest does not declare), `the address is outside the link "<id>"` (`open` without `url`, or with a `url` that does not parse, is not `https://`, has another host or port, holds a user name or password, has a path that does not start with the path of the link, or has a path holding an encoded slash or backslash (`%2f`, `%5c`, any case), even under the link; host and path are compared after parsing, so `..` and `%2e` segments are resolved first and `https://github.com/org/` lets neither `https://github.com/org-other/x` nor `https://github.com.evil.com/org/` through), `a command runs in the folder of the shown project, and this widget has none` (`run` of a global widget, or without `projectPath` or with an empty one), the refusals of a project folder (`the folder of project <name> no longer exists: choose its new location`, `the folder path must be absolute`, `the folder does not exist`, `the path is not a folder`, `the folder is not in the project list`), `the widget "<widgetId>" already waits for a command`, `the program "<name>" is not on the PATH`, `the program "<name>" is not an .exe file, which Cloître does not run` (Windows), `the program "<name>" is a .cmd or .bat file, which Cloître does not run` (elsewhere), `the command ran longer than 20s and was stopped`, `the command could not be run: <reason>` (the process could not be started or waited for), `the address could not be opened: <reason>` (the opener could not be started), `not supported on this platform` (`open` outside Windows).
+- **Returns**: for `run`, `{ "exitCode": <number>, "stdout": "<text>", "stderr": "<text>" }`, the outputs read as UTF-8 with invalid bytes replaced, `exitCode` -1 when the process has none; the webview sends it to the widget as a `result` message, or a `refused` message with the code `unreadable-result` and the reason `the command returned no readable result` when the reply does not have this shape. For `open`, `null`.
+- **Refuses** with an object `{ "code": "<code>", "reason": "<reason>" }`, unlike the other commands, which refuse with a string. `code` is short and stable (see [Refusal codes](#refusal-codes)); `reason` is one of these: `no widget with id "<widgetId>"` (no known widget has this id), `the widget declares no command "<id>"` (`run` of a command the manifest does not declare), `the widget declares no link "<id>"` (`open` of a link the manifest does not declare), `the address is outside the link "<id>"` (`open` without `url`, or with a `url` that does not parse, is not `https://`, has another host or port, holds a user name or password, has a path that does not start with the path of the link, or has a path holding an encoded slash or backslash (`%2f`, `%5c`, any case), even under the link; host and path are compared after parsing, so `..` and `%2e` segments are resolved first and `https://github.com/org/` lets neither `https://github.com/org-other/x` nor `https://github.com.evil.com/org/` through), `a command runs in the folder of the shown project, and this widget has none` (`run` of a global widget, or without `projectPath` or with an empty one), the refusals of a project folder (`the folder of project <name> no longer exists: choose its new location`, `the folder path must be absolute`, `the folder does not exist`, `the path is not a folder`, `the folder is not in the project list`), `the widget "<widgetId>" already waits for a command`, `the program "<name>" is not on the PATH`, `the program "<name>" is not an .exe file, which Cloître does not run` (Windows), `the program "<name>" is a .cmd or .bat file, which Cloître does not run` (elsewhere), `the command ran longer than 20s and was stopped`, `the command could not be run: <reason>` (the process could not be started or waited for), `the address could not be opened: <reason>` (the opener could not be started), `not supported on this platform` (`open` outside Windows).
 
 ### `widget_list`
 
@@ -447,7 +447,7 @@ Cloître to widget:
 - `{ type: "hello", version, projectPath, theme }`: first message. `projectPath` is the selected project's folder, `""` when no project is selected; a global widget gets no `projectPath` key at all. `theme` is an object of theme tokens, name to value, both strings.
 - `{ type: "theme", theme }`: the theme changed.
 - `{ type: "result", commandId, exitCode, stdout, stderr }`: outcome of a `run`.
-- `{ type: "refused", request, reason }`: a widget message was refused. `request` is the type of the refused message, or `"unknown"` when it had no known type.
+- `{ type: "refused", request, code, reason }`: a widget message was refused. `request` is the type of the refused message, or `"unknown"` when it had no known type. `code` is short and stable, for the widget to react to (see [Refusal codes](#refusal-codes)); `reason` is for the widget author to read and may change.
 
 Widget to Cloître:
 
@@ -457,6 +457,36 @@ Widget to Cloître:
 - `{ type: "visibility", hidden }`: the widget asks for its panel to be hidden (`hidden: true`) or shown (`hidden: false`).
 
 A widget message is refused when it is not an object (`the message is not an object`), has no known type (`unknown message type`), carries a field its type does not define (`unexpected field <name>`), or misses one of its fields or carries it with another type (`missing or invalid field <name>`; the string `commandId` for `run`, the strings `linkId` then `url` for `open`, the boolean `hidden` for `visibility`). Rust checks `run` and `open` again against the manifest through [`widget_request`](#widget_request).
+
+#### Refusal codes
+
+The `code` of a `refused` message, in kebab-case. A widget reacts to the code, never to the text of `reason`.
+
+Refused by the contract, in the webview:
+
+- `not-an-object`: the message is not an object.
+- `unknown-type`: the message has no known type.
+- `unexpected-field`: the message carries a field its type does not define.
+- `invalid-field`: a field of the message is missing or has another type.
+- `unreadable-result`: Rust ran the command but its reply does not have the shape of a result.
+
+Refused by [`widget_request`](#widget_request):
+
+- `unknown-widget`: no known widget has this id.
+- `undeclared-command`: the manifest declares no command with this id.
+- `undeclared-link`: the manifest declares no link with this id.
+- `address-outside-link`: the address is missing, or is not under the declared link.
+- `no-project`: a command of a global widget, or with no project shown.
+- `project-folder-refused`: the folder of the shown project is refused (gone, not absolute, missing, not a folder, not in the project list).
+- `program-not-found`: the program is not on the app's `PATH`.
+- `program-not-exe`: on Windows, the program is not an `.exe` file.
+- `batch-program-refused`: elsewhere, the program is a `.cmd` or `.bat` file.
+- `already-running`: the widget already waits for a command.
+- `timed-out`: the command ran longer than 20 seconds and was stopped.
+- `command-failed`: the command could not be started or waited for.
+- `open-not-supported`: opening an address is not supported on this platform.
+- `open-failed`: the opener of the address could not be started.
+- `refused`: any other refusal, and a refusal of Rust that carries no code.
 
 ### Recovery
 
