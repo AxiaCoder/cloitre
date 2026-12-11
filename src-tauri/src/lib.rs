@@ -571,6 +571,12 @@ mod tests {
     }
 
     #[test]
+    fn csp_and_dev_csp_load_fonts_from_the_app_only_never_from_data_urls() {
+        assert_eq!(csp_sources("csp", "font-src"), ["'self'"]);
+        assert_eq!(csp_sources("devCsp", "font-src"), ["'self'"]);
+    }
+
+    #[test]
     fn release_csp_frames_exactly_the_hosts_of_the_bundled_widgets() {
         assert_eq!(
             csp_sources("csp", "frame-src"),
