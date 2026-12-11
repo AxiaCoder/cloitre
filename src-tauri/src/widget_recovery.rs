@@ -1,7 +1,6 @@
 //! Recovery of a frozen widget: the choice of the renderer process to terminate.
 //!
-//! Compiled into development builds only. The choice is a pure function over a
-//! list of processes; listing the processes and terminating one is platform code.
+//! The choice is a pure function over a list of processes; listing the processes and terminating one is platform code.
 
 #[cfg(windows)]
 mod windows;
@@ -312,12 +311,15 @@ mod tests {
     }
 
     #[test]
-    fn only_a_development_build_compiles_the_recovery_and_its_command() {
+    fn every_build_compiles_the_recovery_and_its_command() {
         let lib = include_str!("lib.rs").replace("\r\n", "\n");
-        assert!(lib.contains("#[cfg(debug_assertions)]\nmod widget_recovery;"));
-        assert!(lib.contains("#[cfg(debug_assertions)]\n            commands::widget_recover,"));
+        assert!(lib.contains("\nmod widget_recovery;"));
+        assert!(!lib.contains("#[cfg(debug_assertions)]\nmod widget_recovery;"));
+        assert!(lib.contains("\n            commands::widget_recover,"));
+        assert!(!lib.contains("#[cfg(debug_assertions)]\n            commands::widget_recover,"));
         let commands = include_str!("commands.rs").replace("\r\n", "\n");
-        assert!(commands.contains(
+        assert!(commands.contains("\n#[tauri::command(async)]\npub fn widget_recover("));
+        assert!(!commands.contains(
             "#[cfg(debug_assertions)]\n#[tauri::command(async)]\npub fn widget_recover("
         ));
     }

@@ -368,7 +368,7 @@ class WidgetPanel implements WidgetPanelHandle {
 
 /**
  * Mounts the widgets column and its panel after `work`, the terminal area,
- * inside `workspace`, and lists the widgets from Rust. Development builds only.
+ * inside `workspace`, and lists the widgets from Rust.
  */
 export function mountWidgetPanel(workspace: HTMLElement, work: HTMLElement): WidgetPanelHandle {
   return new WidgetPanel(workspace, work);

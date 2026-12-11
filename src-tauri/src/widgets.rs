@@ -1,7 +1,7 @@
 //! Widget manifests and the check of what a widget asks Cloître to do.
 //!
-//! Compiled into development builds only. The known widgets are the manifests
-//! embedded in the binary: nothing is read from the disk.
+//! The known widgets are the manifests embedded in the binary: nothing is read
+//! from the disk. The test widgets are embedded in development builds only.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -16,12 +16,29 @@ pub const MANIFEST_VERSION: u64 = 1;
 /// The most Unicode scalar values a widget label may hold.
 pub const MAX_LABEL_CHARS: usize = 8;
 
-/// The manifests of the known widgets, embedded in the binary.
-const EMBEDDED_MANIFESTS: &[&str] = &[
-    include_str!("../widget-github/manifest.json"),
+/// The manifests of the widgets bundled with every build, embedded in the binary.
+pub const BUNDLED_MANIFESTS: &[&str] = &[include_str!("../widget-github/manifest.json")];
+
+/// The manifests of the test widgets, embedded in development builds and test runs only.
+#[cfg(any(debug_assertions, test))]
+const TEST_MANIFESTS: &[&str] = &[
     include_str!("../widget-probe/probe-a.manifest.json"),
     include_str!("../widget-probe/probe-b.manifest.json"),
 ];
+
+/// No test widget is embedded in a release build.
+#[cfg(not(any(debug_assertions, test)))]
+const TEST_MANIFESTS: &[&str] = &[];
+
+/// Returns the manifests of the known widgets of this build: the bundled
+/// widgets, then the test widgets.
+fn embedded_manifests() -> Vec<&'static str> {
+    BUNDLED_MANIFESTS
+        .iter()
+        .chain(TEST_MANIFESTS)
+        .copied()
+        .collect()
+}
 
 /// A widget manifest as written in its `manifest.json`, before validation.
 #[derive(Debug, Deserialize)]
@@ -369,7 +386,7 @@ pub fn check_manifest(source: &str, files_of: FilesOf) -> Result<Manifest, Manif
 /// `widget` protocol serves. An embedded manifest that does not validate is
 /// left out; a test keeps every embedded manifest valid.
 pub fn known_widgets() -> Vec<Manifest> {
-    EMBEDDED_MANIFESTS
+    embedded_manifests()
         .iter()
         .filter_map(|source| check_manifest(source, crate::widget_frame::served_paths).ok())
         .collect()
@@ -438,7 +455,7 @@ fn readable_name(source: &str) -> String {
 
 /// Lists the embedded widgets, each ready or refused with its reason.
 pub fn embedded_widget_list() -> Vec<WidgetEntry> {
-    list_widgets(EMBEDDED_MANIFESTS, crate::widget_frame::served_paths)
+    list_widgets(&embedded_manifests(), crate::widget_frame::served_paths)
 }
 
 /// What a widget asks Cloître to do.
@@ -562,10 +579,10 @@ mod tests {
 
     #[test]
     fn every_embedded_manifest_is_valid_and_known() {
-        for source in EMBEDDED_MANIFESTS {
+        for source in embedded_manifests() {
             check_manifest(source, crate::widget_frame::served_paths).unwrap();
         }
-        assert_eq!(known_widgets().len(), EMBEDDED_MANIFESTS.len());
+        assert_eq!(known_widgets().len(), embedded_manifests().len());
         let ids: Vec<String> = known_widgets()
             .into_iter()
             .map(|widget| widget.id)
@@ -1455,19 +1472,34 @@ mod tests {
     }
 
     #[test]
-    fn only_a_development_build_compiles_the_widgets_and_their_request_command() {
+    fn every_build_compiles_the_widgets_and_their_commands_and_only_a_development_build_the_probes() {
         let lib = include_str!("lib.rs").replace("\r\n", "\n");
-        assert!(lib.contains("#[cfg(debug_assertions)]\nmod widgets;"));
-        assert!(lib.contains("#[cfg(debug_assertions)]\n            commands::widget_request,"));
-        assert!(lib.contains("#[cfg(debug_assertions)]\n            commands::widget_list,"));
+        assert!(lib.contains("\nmod widgets;"));
+        assert!(!lib.contains("#[cfg(debug_assertions)]\nmod widgets;"));
+        for command in ["widget_request", "widget_list"] {
+            let registered = format!("\n            commands::{command},");
+            assert!(lib.contains(&registered), "{command}");
+            assert!(
+                !lib.contains(&format!("#[cfg(debug_assertions)]{registered}")),
+                "{command}"
+            );
+        }
         let commands = include_str!("commands.rs").replace("\r\n", "\n");
-        assert!(
-            commands.contains(
-                "#[cfg(debug_assertions)]\n#[tauri::command]\npub async fn widget_request("
-            )
-        );
-        assert!(
-            commands.contains("#[cfg(debug_assertions)]\n#[tauri::command]\npub fn widget_list(")
-        );
+        assert!(commands.contains("\n#[tauri::command]\npub async fn widget_request("));
+        assert!(commands.contains("\n#[tauri::command]\npub fn widget_list("));
+        assert!(!commands.contains("#[cfg(debug_assertions)]\n#[tauri::command]\npub async fn widget_request("));
+        assert!(!commands.contains("#[cfg(debug_assertions)]\n#[tauri::command]\npub fn widget_list("));
+        let widgets = include_str!("widgets.rs").replace("\r\n", "\n");
+        assert!(widgets.contains(
+            "#[cfg(any(debug_assertions, test))]\nconst TEST_MANIFESTS: &[&str] = &[\n    include_str!(\"../widget-probe/probe-a"
+        ));
+        assert!(widgets.contains(
+            "#[cfg(not(any(debug_assertions, test)))]\nconst TEST_MANIFESTS: &[&str] = &[];"
+        ));
+        let ids: Vec<String> = BUNDLED_MANIFESTS
+            .iter()
+            .map(|source| parse_manifest(source).unwrap().id)
+            .collect();
+        assert_eq!(ids, ["github"]);
     }
 }

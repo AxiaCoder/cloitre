@@ -322,10 +322,10 @@ describe("the widget frame panel", () => {
     expect(source).toMatch(/addEventListener\("load", \(\) => \{[\s\S]*?\}, \{ once: true \}\);/);
   });
 
-  it("is loaded by the app page in a development build only, through the widget panel", () => {
+  it("is loaded by the app page in every build, through the widget panel", () => {
     const main = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
     expect(main.match(/import\("\.\/widget-panel"\)/g)).toHaveLength(1);
-    expect(main).toMatch(/if \(import\.meta\.env\.DEV\) \{[^}]*?void import\("\.\/widget-panel"\)/);
+    expect(main).not.toContain("import.meta.env.DEV");
     expect(main).not.toMatch(/^import .*widget-(frame|panel|column)/m);
     expect(main).not.toContain("./widget-frame");
   });

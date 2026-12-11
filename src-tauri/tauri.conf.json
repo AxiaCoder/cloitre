@@ -25,11 +25,11 @@
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
         "connect-src": "ipc: http://ipc.localhost",
-        "img-src": "'self'",
+        "img-src": "'self' http://widget.github.localhost widget:",
         "object-src": "'none'",
         "base-uri": "'none'",
         "form-action": "'none'",
-        "frame-src": "'none'"
+        "frame-src": "http://widget.github.localhost widget:"
       },
       "devCsp": {
         "default-src": "'self'",

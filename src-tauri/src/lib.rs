@@ -11,13 +11,9 @@ mod pty;
 mod recording;
 mod session;
 mod state;
-#[cfg(debug_assertions)]
 mod widget_frame;
-#[cfg(debug_assertions)]
 mod widget_recovery;
-#[cfg(debug_assertions)]
 mod widget_requests;
-#[cfg(debug_assertions)]
 mod widgets;
 
 use tauri::webview::PageLoadEvent;
@@ -135,8 +131,8 @@ const CHECKS_FOR_UPDATES: bool = !cfg!(debug_assertions);
 /// In a development build, sessions are recorded in its `recordings` folder,
 /// and their recordings closed whenever they are stopped; a release build
 /// records nothing and registers no `recording_*` command but `recording_enabled`.
-/// Only a release build registers the updater plugin (see [`CHECKS_FOR_UPDATES`]),
-/// and only a development build the `widget` protocol of the test widget frame.
+/// Only a release build registers the updater plugin (see [`CHECKS_FOR_UPDATES`]).
+/// Every build registers the `widget` protocol that serves the widget frames.
 /// Before anything else, DLLs loaded by bare name are limited to the
 /// executable's folder and `System32` (see [`restrict_dll_search`]).
 ///
@@ -155,14 +151,8 @@ pub fn run() {
     if CHECKS_FOR_UPDATES {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
-    #[cfg(debug_assertions)]
-    {
-        builder = widget_frame::register(builder);
-    }
-    #[cfg(debug_assertions)]
-    {
-        builder = builder.manage(widget_requests::RunningWidgets::default());
-    }
+    builder = widget_frame::register(builder);
+    builder = builder.manage(widget_requests::RunningWidgets::default());
     builder
         .manage(PtyRegistry::default())
         .manage(PickerGate::default())
@@ -227,11 +217,8 @@ pub fn run() {
             commands::tab_set_title,
             commands::clipboard_file_paths,
             commands::keep_awake,
-            #[cfg(debug_assertions)]
             commands::widget_request,
-            #[cfg(debug_assertions)]
             commands::widget_recover,
-            #[cfg(debug_assertions)]
             commands::widget_list,
         ])
         .build(context)
@@ -512,67 +499,113 @@ mod tests {
         assert!(updater.get("dangerousInsecureTransportProtocol").is_none());
     }
 
+    /// The sources of `directive` in CSP `policy` (`csp` or `devCsp`) of
+    /// `tauri.conf.json`, sorted.
+    fn csp_sources(policy: &str, directive: &str) -> Vec<String> {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let mut sources: Vec<String> = config["app"]["security"][policy][directive]
+            .as_str()
+            .unwrap_or_else(|| panic!("{policy} has a {directive}"))
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        sources.sort_unstable();
+        sources
+    }
+
+    /// The Windows addresses of the widgets `ids`, `http://widget.<id>.localhost`,
+    /// with `widget:` for their macOS addresses and `extra`, sorted.
+    fn widget_sources(ids: &[String], extra: &[&str]) -> Vec<String> {
+        let mut sources: Vec<String> = ids
+            .iter()
+            .map(|id| format!("http://widget.{id}.localhost"))
+            .chain(std::iter::once("widget:".to_owned()))
+            .chain(extra.iter().map(|source| (*source).to_owned()))
+            .collect();
+        sources.sort_unstable();
+        sources
+    }
+
+    /// The ids of the widgets bundled with a release build.
+    fn bundled_widget_ids() -> Vec<String> {
+        widgets::BUNDLED_MANIFESTS
+            .iter()
+            .map(|source| {
+                let manifest: serde_json::Value = serde_json::from_str(source).unwrap();
+                manifest["id"].as_str().unwrap().to_owned()
+            })
+            .collect()
+    }
+
+    /// The ids of every known widget of a development build, test widgets included.
+    fn known_widget_ids() -> Vec<String> {
+        widgets::known_widgets()
+            .into_iter()
+            .map(|widget| widget.id)
+            .collect()
+    }
+
     #[test]
-    fn release_csp_forbids_frames_and_dev_csp_allows_only_the_widget_protocol() {
+    fn release_csp_frames_the_bundled_widgets_and_dev_csp_the_test_widgets_too() {
+        assert_eq!(bundled_widget_ids(), ["github"]);
+        assert_eq!(
+            csp_sources("csp", "frame-src"),
+            ["http://widget.github.localhost", "widget:"]
+        );
+        assert_eq!(
+            csp_sources("devCsp", "frame-src"),
+            [
+                "http://widget.github.localhost",
+                "http://widget.probe-a.localhost",
+                "http://widget.probe-b.localhost",
+                "widget:"
+            ]
+        );
         let config: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let security = &config["app"]["security"];
-        assert_eq!(security["csp"]["frame-src"], "'none'");
-        assert_eq!(
-            security["devCsp"]["frame-src"],
-            "http://widget.github.localhost http://widget.probe-a.localhost http://widget.probe-b.localhost widget:"
-        );
         for policy in ["csp", "devCsp"] {
             assert!(security[policy].get("child-src").is_none(), "{policy}");
         }
     }
 
     #[test]
+    fn release_csp_frames_exactly_the_hosts_of_the_bundled_widgets() {
+        assert_eq!(
+            csp_sources("csp", "frame-src"),
+            widget_sources(&bundled_widget_ids(), &[])
+        );
+    }
+
+    #[test]
     fn dev_csp_frames_exactly_the_hosts_of_the_known_widgets() {
-        let config: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        let frame_src = config["app"]["security"]["devCsp"]["frame-src"]
-            .as_str()
-            .expect("devCsp has a frame-src");
-        let mut sources: Vec<&str> = frame_src.split_whitespace().collect();
-        sources.sort_unstable();
-        let mut expected: Vec<String> = widgets::known_widgets()
-            .iter()
-            .map(|widget| format!("http://widget.{}.localhost", widget.id))
-            .chain(std::iter::once("widget:".to_owned()))
-            .collect();
-        expected.sort_unstable();
-        assert_eq!(sources, expected);
+        assert_eq!(
+            csp_sources("devCsp", "frame-src"),
+            widget_sources(&known_widget_ids(), &[])
+        );
     }
 
     #[test]
-    fn dev_csp_loads_images_from_the_hosts_of_the_known_widgets_and_release_csp_does_not() {
-        let config: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        let security = &config["app"]["security"];
-        assert_eq!(security["csp"]["img-src"], "'self'");
-        let img_src = security["devCsp"]["img-src"]
-            .as_str()
-            .expect("devCsp has an img-src");
-        let mut sources: Vec<&str> = img_src.split_whitespace().collect();
-        sources.sort_unstable();
-        let mut expected: Vec<String> = widgets::known_widgets()
-            .iter()
-            .map(|widget| format!("http://widget.{}.localhost", widget.id))
-            .chain(["'self'".to_owned(), "widget:".to_owned()])
-            .collect();
-        expected.sort_unstable();
-        assert_eq!(sources, expected);
+    fn release_csp_loads_images_from_the_bundled_widgets_and_dev_csp_from_the_known_widgets() {
+        assert_eq!(
+            csp_sources("csp", "img-src"),
+            widget_sources(&bundled_widget_ids(), &["'self'"])
+        );
+        assert_eq!(
+            csp_sources("devCsp", "img-src"),
+            widget_sources(&known_widget_ids(), &["'self'"])
+        );
     }
 
     #[test]
-    fn only_a_development_build_compiles_and_registers_the_widget_protocol() {
+    fn every_build_compiles_and_registers_the_widget_protocol() {
         let source = include_str!("lib.rs").replace("\r\n", "\n");
-        assert!(source.contains("#[cfg(debug_assertions)]\nmod widget_frame;"));
+        assert!(source.contains("\nmod widget_frame;"));
+        assert!(!source.contains("#[cfg(debug_assertions)]\nmod widget_frame;"));
         let call = concat!("widget_frame", "::register(builder);");
-        assert!(source.contains(&format!(
-            "#[cfg(debug_assertions)]\n    {{\n        builder = {call}\n    }}"
-        )));
+        assert!(source.contains(&format!("\n    builder = {call}\n")));
+        assert!(!source.contains(&format!("#[cfg(debug_assertions)]\n    {{\n        builder = {call}")));
         assert_eq!(source.matches(call).count(), 1);
     }
 

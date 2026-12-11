@@ -63,64 +63,50 @@ pub enum AppError {
     /// A tab title is too long or holds a control character.
     InvalidTabTitle,
     /// No known widget has this id.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     UnknownWidget(String),
     /// The widget's manifest declares no command with this id.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     UndeclaredCommand(String),
     /// The widget's manifest declares no link with this id.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     UndeclaredLink(String),
     /// The address to open is missing, or is not under the declared link with this id.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     AddressOutsideLink(String),
     /// A command was asked by a global widget, or with no project shown: it has no folder to run in.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     NoProjectToRun,
     /// The program of a declared command was not found on the app's `PATH`; carries its name.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     ProgramNotFound(String),
     /// Outside Windows, the program of a declared command resolves to a `.cmd`
     /// or `.bat` file; carries its name.
-    #[cfg_attr(any(not(debug_assertions), windows), allow(dead_code))]
+    #[cfg_attr(windows, allow(dead_code))]
     BatchProgramRefused(String),
     /// On Windows, the program of a declared command is not an `.exe` file
     /// (or names a file stream); carries its name.
-    #[cfg_attr(any(not(debug_assertions), not(windows)), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code))]
     ProgramNotExe(String),
     /// The widget with this id already waits for the result of a command.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     CommandAlreadyRunning(String),
     /// The command ran longer than this limit and was stopped.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     CommandTimedOut(std::time::Duration),
     /// The command could not be started or waited for; carries the reason.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     CommandFailed(String),
     /// Opening an address is implemented on Windows only.
-    #[cfg_attr(any(not(debug_assertions), windows), allow(dead_code))]
+    #[cfg_attr(windows, allow(dead_code))]
     OpenNotSupported,
     /// The opener of the address could not be started; carries the reason.
-    #[cfg_attr(any(not(debug_assertions), not(windows)), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code))]
     OpenFailed(String),
     /// No renderer process runs the frames of the widget with this id.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     NoWidgetProcess(String),
     /// Several renderer processes run only frames of the widget with this id.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     AmbiguousWidgetProcess(String),
     /// A renderer process runs a frame of the widget with this id and a frame of another host.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     SharedWidgetProcess(String),
     /// The renderer process of the widget is Cloître's own process.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     WidgetProcessIsCloitre,
     /// Recovering a widget is implemented on Windows only.
-    #[cfg_attr(any(not(debug_assertions), windows), allow(dead_code))]
+    #[cfg_attr(windows, allow(dead_code))]
     WidgetRecoveryNotSupported,
     /// The processes could not be listed or the widget's process could not be terminated;
     /// carries the reason.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     WidgetRecoveryFailed(String),
 }
 
@@ -242,7 +228,6 @@ impl AppError {
     /// The short, stable code a widget reads in a refusal of its request, in
     /// kebab-case: one per widget refusal, `project-folder-refused` for the
     /// refusals of a project folder, `refused` for any other error.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     pub fn widget_code(&self) -> &'static str {
         match self {
             Self::UnknownWidget(_) => "unknown-widget",
@@ -270,7 +255,6 @@ impl AppError {
 
 /// The refusal of a widget request, as the webview receives it: the
 /// [`AppError::widget_code`] of the error and its `Display` text as `reason`.
-#[cfg_attr(not(debug_assertions), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct WidgetRefusal {
     /// Short, stable code a widget can react to.

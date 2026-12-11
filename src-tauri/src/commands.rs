@@ -195,7 +195,6 @@ pub fn recording_mark(recordings: State<'_, RecordingRegistry>, id: u32) -> Resu
 /// [`AppError::CommandFailed`] when the blocking thread panics. Each one
 /// reaches the webview as a [`crate::error::WidgetRefusal`], an object with a
 /// `code` and a `reason`, not as a string.
-#[cfg(debug_assertions)]
 #[tauri::command]
 pub async fn widget_request(
     app: tauri::AppHandle,
@@ -230,7 +229,6 @@ pub async fn widget_request(
 /// Lists the known widgets in the order of their embedded manifests: each one
 /// ready with its id, name and scope, or refused with a readable name and the
 /// reason its manifest is refused.
-#[cfg(debug_assertions)]
 #[tauri::command]
 pub fn widget_list() -> Vec<crate::widgets::WidgetEntry> {
     crate::widgets::embedded_widget_list()
@@ -243,7 +241,6 @@ pub fn widget_list() -> Vec<crate::widgets::WidgetEntry> {
 /// An unknown widget id; no renderer process, several, one that also runs
 /// another page, or Cloître's own process; a platform other than Windows; the
 /// processes could not be listed or the chosen one could not be terminated.
-#[cfg(debug_assertions)]
 #[tauri::command(async)]
 pub fn widget_recover(webview: tauri::Webview, widget_id: String) -> Result<(), AppError> {
     crate::widget_recovery::recover(&webview, &widget_id)

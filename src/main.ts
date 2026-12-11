@@ -163,7 +163,7 @@ const panes = new Map<number, TabPane | ReplayPane>();
 let projects: readonly Project[] = [];
 /** The id of the selected project, if any. */
 let selectedId: number | undefined;
-/** Tells the widgets column which project is shown; set once the column is mounted, in development builds only. */
+/** Tells the widgets column which project is shown; set once the column is mounted. */
 let showWidgetProject: ((project: Project | undefined) => void) | undefined;
 /** How many project selections have started; the latest one is the only one that acts. */
 let selectionCount = 0;
@@ -1848,18 +1848,16 @@ window.addEventListener(
   { capture: true },
 );
 
-if (import.meta.env.DEV) {
-  const work = terminals.parentElement;
-  const workspace = work?.parentElement;
-  if (work && workspace) {
-    void import("./widget-panel").then(({ mountWidgetPanel }) => {
-      const panel = mountWidgetPanel(workspace, work);
-      showWidgetProject = (project) => {
-        panel.showProject(project);
-      };
-      showWidgetProject(findProject(projects, selectedId));
-    });
-  }
+const work = terminals.parentElement;
+const workspace = work?.parentElement;
+if (work && workspace) {
+  void import("./widget-panel").then(({ mountWidgetPanel }) => {
+    const panel = mountWidgetPanel(workspace, work);
+    showWidgetProject = (project) => {
+      panel.showProject(project);
+    };
+    showWidgetProject(findProject(projects, selectedId));
+  });
 }
 
 const recordingControls = [
