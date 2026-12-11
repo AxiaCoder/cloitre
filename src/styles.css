@@ -1086,7 +1086,7 @@ button.info:hover {
   }
 }
 
-/* Widgets column and panel (development builds only) */
+/* Widgets column and panel */
 
 .widget-column {
   display: flex;

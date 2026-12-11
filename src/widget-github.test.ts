@@ -81,6 +81,10 @@ describe("GitHub widget: reading gh pr list", () => {
     expect(logic.outcomeOf(refusedRun("program-not-found"))).toEqual({ kind: "hidden" });
   });
 
+  it("hides when no project is shown", () => {
+    expect(logic.outcomeOf(refusedRun("no-project", "no project is shown\ndetail"))).toEqual({ kind: "hidden" });
+  });
+
   it("tells offline and expired session apart, from recorded outputs", () => {
     expect(logic.outcomeOf(result("offline"))).toEqual({ kind: "error", error: { kind: "offline" } });
     expect(logic.outcomeOf(failed("error connecting to api.github.com\n"))).toEqual({ kind: "error", error: { kind: "offline" } });
@@ -89,6 +93,10 @@ describe("GitHub widget: reading gh pr list", () => {
 
   it("reads a rate limit, with its reset time when stderr gives one", () => {
     expect(logic.outcomeOf(failed("GraphQL: API rate limit exceeded for user ID 1.\n"))).toEqual({
+      kind: "error",
+      error: { kind: "rate-limit", resetAt: null },
+    });
+    expect(logic.outcomeOf(failed("GraphQL: API rate limit already exceeded for user ID 1.\n"))).toEqual({
       kind: "error",
       error: { kind: "rate-limit", resetAt: null },
     });
@@ -105,9 +113,9 @@ describe("GitHub widget: reading gh pr list", () => {
   it("gives any other failure with the first line of stderr, or the reason of the refusal", () => {
     expect(logic.outcomeOf(failed("\nsomething broke\nmore\n", 2))).toEqual({ kind: "error", error: { kind: "other", detail: "something broke" } });
     expect(logic.outcomeOf(failed("", 2))).toEqual({ kind: "error", error: { kind: "other", detail: "gh exited with code 2" } });
-    expect(logic.outcomeOf(refusedRun("no-project", "no project is shown\ndetail"))).toEqual({
+    expect(logic.outcomeOf(refusedRun("program-not-exe", "the program is not an executable\ndetail"))).toEqual({
       kind: "error",
-      error: { kind: "other", detail: "no project is shown" },
+      error: { kind: "other", detail: "the program is not an executable" },
     });
     expect(logic.outcomeOf({ type: "result", commandId: "prs", exitCode: 0, stdout: "{}", stderr: "" })).toMatchObject({
       kind: "error",

@@ -138,7 +138,7 @@ const GithubPrs = (() => {
     if (exitCode === 4 || stderr.includes("To get started with GitHub CLI")) {
       return { kind: "hidden" };
     }
-    if (/rate limit exceeded/i.test(stderr)) {
+    if (/rate limit (already )?exceeded/i.test(stderr)) {
       return { kind: "error", error: { kind: "rate-limit", resetAt: rateLimitReset(stderr) } };
     }
     return { kind: "error", error: { kind: "other", detail: firstLine(stderr) || `gh exited with code ${String(exitCode)}` } };
@@ -147,7 +147,7 @@ const GithubPrs = (() => {
   /**
    * What a message received on the port means for the list: `{ kind: "list", prs }`
    * for a non-empty list, `{ kind: "hidden" }` when the widget has nothing to
-   * show (no `gh`, no GitHub remote, signed out, no open pull request),
+   * show (no `gh`, no project shown, no GitHub remote, signed out, no open pull request),
    * `{ kind: "error", error }` for a failure to show, `{ kind: "ignore" }` for
    * anything else (another command, a refusal of another request, a run
    * already waiting).
@@ -172,6 +172,7 @@ const GithubPrs = (() => {
         case "already-running":
           return { kind: "ignore" };
         case "program-not-found":
+        case "no-project":
           return { kind: "hidden" };
         case "timed-out":
           return { kind: "error", error: { kind: "timed-out" } };

@@ -184,6 +184,7 @@ describe("GitHub widget page: the list", () => {
 describe("GitHub widget page: hidden without an error", () => {
   for (const [name, message] of [
     ["gh is not installed", { type: "refused", request: "run", code: "program-not-found", reason: 'the program "gh" is not on the PATH' }],
+    ["no project is shown", { type: "refused", request: "run", code: "no-project", reason: "no project is shown" }],
     ["the folder has no GitHub remote", result("noGithubRemote")],
     ["gh is signed out", result("signedOut")],
     ["no pull request is open", result("empty")],
