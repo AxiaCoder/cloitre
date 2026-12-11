@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.0](https://github.com/AxiaCoder/cloitre/compare/v0.9.0...v0.10.0) (2026-12-11)
+
+
+### Features
+
+* **widgets:** the installed app shows a bundled GitHub widget listing the open pull requests of the shown project ([#126](https://github.com/AxiaCoder/cloitre/issues/126)) ([ea19fce](https://github.com/AxiaCoder/cloitre/commit/ea19fcea57de5a1b7c948a9f0acb477f4c7041db))
+
+
+### Bug Fixes
+
+* **csp:** fonts under 4 KB were inlined as data URLs and blocked by the release CSP ([#129](https://github.com/AxiaCoder/cloitre/issues/129)) ([8599b01](https://github.com/AxiaCoder/cloitre/commit/8599b016b3475b96223cbb0f6c1cfb53276a0602))
+
 ## [0.9.0](https://github.com/AxiaCoder/cloitre/compare/v0.8.0...v0.9.0) (2026-11-27)
 
 
