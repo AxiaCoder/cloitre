@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 1,
+  "id": "github",
+  "name": "Pull requests",
+  "label": "PRs",
+  "icon": "icon.svg",
+  "scope": "project",
+  "author": "Cloître",
+  "commands": {
+    "prs": ["gh", "pr", "list", "--state", "open", "--json", "number,title,author,url,statusCheckRollup"]
+  },
+  "links": {
+    "github": "https://github.com/"
+  }
+}

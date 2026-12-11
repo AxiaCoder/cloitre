@@ -192,8 +192,9 @@ pub fn recording_mark(recordings: State<'_, RecordingRegistry>, id: u32) -> Resu
 ///
 /// # Errors
 /// The errors of [`crate::widget_requests::carry_out`];
-/// [`AppError::CommandFailed`] when the blocking thread panics.
-#[cfg(debug_assertions)]
+/// [`AppError::CommandFailed`] when the blocking thread panics. Each one
+/// reaches the webview as a [`crate::error::WidgetRefusal`], an object with a
+/// `code` and a `reason`, not as a string.
 #[tauri::command]
 pub async fn widget_request(
     app: tauri::AppHandle,
@@ -202,7 +203,7 @@ pub async fn widget_request(
     id: String,
     url: Option<String>,
     project_path: Option<String>,
-) -> Result<Option<crate::widget_requests::RunOutput>, AppError> {
+) -> Result<Option<crate::widget_requests::RunOutput>, crate::error::WidgetRefusal> {
     let request = crate::widget_requests::WidgetRequest {
         widget_id,
         kind,
@@ -220,13 +221,14 @@ pub async fn widget_request(
         )
     })
     .await
-    .map_err(|error| AppError::CommandFailed(error.to_string()))?
+    .map_err(|error| AppError::CommandFailed(error.to_string()))
+    .and_then(|result| result)
+    .map_err(crate::error::WidgetRefusal::from)
 }
 
 /// Lists the known widgets in the order of their embedded manifests: each one
 /// ready with its id, name and scope, or refused with a readable name and the
 /// reason its manifest is refused.
-#[cfg(debug_assertions)]
 #[tauri::command]
 pub fn widget_list() -> Vec<crate::widgets::WidgetEntry> {
     crate::widgets::embedded_widget_list()
@@ -239,7 +241,6 @@ pub fn widget_list() -> Vec<crate::widgets::WidgetEntry> {
 /// An unknown widget id; no renderer process, several, one that also runs
 /// another page, or Cloître's own process; a platform other than Windows; the
 /// processes could not be listed or the chosen one could not be terminated.
-#[cfg(debug_assertions)]
 #[tauri::command(async)]
 pub fn widget_recover(webview: tauri::Webview, widget_id: String) -> Result<(), AppError> {
     crate::widget_recovery::recover(&webview, &widget_id)

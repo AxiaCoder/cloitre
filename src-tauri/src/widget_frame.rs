@@ -1,6 +1,6 @@
-//! The `widget` protocol of development builds: serves each known widget under
-//! its own host, from a closed list of files embedded in the binary. A release
-//! build does not compile this module.
+//! The `widget` protocol: serves each known widget under its own host, from a
+//! closed list of files embedded in the binary. The test widgets are served by
+//! development builds only.
 
 use tauri::http::{Response, StatusCode, header};
 
@@ -13,6 +13,7 @@ pub const SCHEME: &str = "widget";
 type File = (&'static str, &'static str, &'static str);
 
 /// The files of the test widget of `widget-probe/`.
+#[cfg(any(debug_assertions, test))]
 const PROBE_FILES: &[File] = &[
     (
         "index.html",
@@ -31,19 +32,61 @@ const PROBE_FILES: &[File] = &[
     ),
 ];
 
+/// The files of the GitHub widget of `widget-github/`, which lists the open
+/// pull requests of the shown project.
+const GITHUB_FILES: &[File] = &[
+    (
+        "index.html",
+        "text/html; charset=utf-8",
+        include_str!("../widget-github/index.html"),
+    ),
+    (
+        "style.css",
+        "text/css; charset=utf-8",
+        include_str!("../widget-github/style.css"),
+    ),
+    (
+        "logic.js",
+        "text/javascript; charset=utf-8",
+        include_str!("../widget-github/logic.js"),
+    ),
+    (
+        "widget.js",
+        "text/javascript; charset=utf-8",
+        include_str!("../widget-github/widget.js"),
+    ),
+    (
+        "icon.svg",
+        SVG_CONTENT_TYPE,
+        include_str!("../widget-github/icon.svg"),
+    ),
+];
+
 /// The content type of a served `.svg` file.
 const SVG_CONTENT_TYPE: &str = "image/svg+xml";
 
-/// The files served for each widget id. Only an id that is also a known
-/// widget is served.
-const WIDGET_FILES: &[(&str, &[File])] = &[("probe-a", PROBE_FILES), ("probe-b", PROBE_FILES)];
+/// The files served for each widget bundled with every build.
+const BUNDLED_WIDGET_FILES: &[(&str, &[File])] = &[("github", GITHUB_FILES)];
+
+/// The files served for each test widget, in development builds and test runs only.
+#[cfg(any(debug_assertions, test))]
+const TEST_WIDGET_FILES: &[(&str, &[File])] = &[("probe-a", PROBE_FILES), ("probe-b", PROBE_FILES)];
+
+/// No test widget is served by a release build.
+#[cfg(not(any(debug_assertions, test)))]
+const TEST_WIDGET_FILES: &[(&str, &[File])] = &[];
+
+/// Returns the files served for each widget id: the bundled widgets, then the
+/// test widgets of this build. Only an id that is also a known widget is served.
+fn widget_files() -> impl Iterator<Item = &'static (&'static str, &'static [File])> {
+    BUNDLED_WIDGET_FILES.iter().chain(TEST_WIDGET_FILES)
+}
 
 /// Returns the paths, without the leading `/`, of the files served for widget
 /// `widget_id`; none for an id that has no files. Whether the id is a known
 /// widget is not checked.
 pub fn served_paths(widget_id: &str) -> Vec<&'static str> {
-    WIDGET_FILES
-        .iter()
+    widget_files()
         .find(|(id, _)| *id == widget_id)
         .map(|(_, files)| files.iter().map(|(name, _, _)| *name).collect())
         .unwrap_or_default()
@@ -77,7 +120,7 @@ base-uri 'none'; form-action 'none'"
 /// not a known widget with files.
 fn widget_of_host(host: Option<&str>) -> Option<(&'static str, &'static [File])> {
     let id = host?.strip_suffix(HOST_SUFFIX)?;
-    let (id, files) = WIDGET_FILES.iter().find(|(known, _)| *known == id)?;
+    let (id, files) = widget_files().find(|(known, _)| *known == id)?;
     widgets::known_widgets()
         .iter()
         .any(|widget| widget.id == *id)
@@ -122,7 +165,7 @@ pub fn respond(host: Option<&str>, path: &str) -> Response<Vec<u8>> {
 }
 
 /// Registers the `widget` protocol on `builder`, answering each request with
-/// [`respond`]. Only a development build compiles this module.
+/// [`respond`].
 pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder.register_uri_scheme_protocol(SCHEME, |_ctx, request| {
         respond(request.uri().host(), request.uri().path())
@@ -208,7 +251,7 @@ base-uri 'none'; form-action 'none'";
 
     #[test]
     fn every_served_widget_is_a_known_widget_and_every_known_widget_is_served() {
-        let mut served: Vec<&str> = WIDGET_FILES.iter().map(|(id, _)| *id).collect();
+        let mut served: Vec<&str> = widget_files().map(|(id, _)| *id).collect();
         served.sort_unstable();
         let known = widgets::known_widgets();
         let mut known: Vec<&str> = known.iter().map(|widget| widget.id.as_str()).collect();
@@ -216,6 +259,67 @@ base-uri 'none'; form-action 'none'";
         assert_eq!(served, known);
         let names: Vec<&str> = PROBE_FILES.iter().map(|(name, _, _)| *name).collect();
         assert_eq!(names, ["index.html", "probe.js", "icon.svg"]);
+        assert_eq!(
+            served_paths("github"),
+            [
+                "index.html",
+                "style.css",
+                "logic.js",
+                "widget.js",
+                "icon.svg"
+            ]
+        );
+    }
+
+    #[test]
+    fn serves_each_file_of_the_github_widget_with_its_type_and_csp() {
+        for (path, content_type, body) in [
+            (
+                "/index.html",
+                "text/html; charset=utf-8",
+                include_str!("../widget-github/index.html"),
+            ),
+            (
+                "/style.css",
+                "text/css; charset=utf-8",
+                include_str!("../widget-github/style.css"),
+            ),
+            (
+                "/logic.js",
+                "text/javascript; charset=utf-8",
+                include_str!("../widget-github/logic.js"),
+            ),
+            (
+                "/widget.js",
+                "text/javascript; charset=utf-8",
+                include_str!("../widget-github/widget.js"),
+            ),
+            (
+                "/icon.svg",
+                "image/svg+xml",
+                include_str!("../widget-github/icon.svg"),
+            ),
+        ] {
+            let response = respond(Some("github.localhost"), path);
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                header_of(&response, header::CONTENT_TYPE),
+                Some(content_type)
+            );
+            assert_eq!(
+                header_of(&response, header::CONTENT_SECURITY_POLICY),
+                Some(expected_csp("github").as_str())
+            );
+            assert_eq!(
+                header_of(&response, header::X_CONTENT_TYPE_OPTIONS),
+                Some("nosniff")
+            );
+            assert_eq!(response.body(), body.as_bytes(), "{path}");
+        }
+        for path in ["/probe.js", "/manifest.json"] {
+            let response = respond(Some("github.localhost"), path);
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        }
     }
 
     #[test]

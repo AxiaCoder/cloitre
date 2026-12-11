@@ -63,64 +63,50 @@ pub enum AppError {
     /// A tab title is too long or holds a control character.
     InvalidTabTitle,
     /// No known widget has this id.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     UnknownWidget(String),
     /// The widget's manifest declares no command with this id.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     UndeclaredCommand(String),
     /// The widget's manifest declares no link with this id.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     UndeclaredLink(String),
     /// The address to open is missing, or is not under the declared link with this id.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     AddressOutsideLink(String),
     /// A command was asked by a global widget, or with no project shown: it has no folder to run in.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     NoProjectToRun,
     /// The program of a declared command was not found on the app's `PATH`; carries its name.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     ProgramNotFound(String),
     /// Outside Windows, the program of a declared command resolves to a `.cmd`
     /// or `.bat` file; carries its name.
-    #[cfg_attr(any(not(debug_assertions), windows), allow(dead_code))]
+    #[cfg_attr(windows, allow(dead_code))]
     BatchProgramRefused(String),
     /// On Windows, the program of a declared command is not an `.exe` file
     /// (or names a file stream); carries its name.
-    #[cfg_attr(any(not(debug_assertions), not(windows)), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code))]
     ProgramNotExe(String),
     /// The widget with this id already waits for the result of a command.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     CommandAlreadyRunning(String),
     /// The command ran longer than this limit and was stopped.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     CommandTimedOut(std::time::Duration),
     /// The command could not be started or waited for; carries the reason.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     CommandFailed(String),
     /// Opening an address is implemented on Windows only.
-    #[cfg_attr(any(not(debug_assertions), windows), allow(dead_code))]
+    #[cfg_attr(windows, allow(dead_code))]
     OpenNotSupported,
     /// The opener of the address could not be started; carries the reason.
-    #[cfg_attr(any(not(debug_assertions), not(windows)), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code))]
     OpenFailed(String),
     /// No renderer process runs the frames of the widget with this id.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     NoWidgetProcess(String),
     /// Several renderer processes run only frames of the widget with this id.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     AmbiguousWidgetProcess(String),
     /// A renderer process runs a frame of the widget with this id and a frame of another host.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     SharedWidgetProcess(String),
     /// The renderer process of the widget is Cloître's own process.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     WidgetProcessIsCloitre,
     /// Recovering a widget is implemented on Windows only.
-    #[cfg_attr(any(not(debug_assertions), windows), allow(dead_code))]
+    #[cfg_attr(windows, allow(dead_code))]
     WidgetRecoveryNotSupported,
     /// The processes could not be listed or the widget's process could not be terminated;
     /// carries the reason.
-    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     WidgetRecoveryFailed(String),
 }
 
@@ -235,6 +221,55 @@ impl Serialize for AppError {
     /// Serialises the error as its message string.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.to_string())
+    }
+}
+
+impl AppError {
+    /// The short, stable code a widget reads in a refusal of its request, in
+    /// kebab-case: one per widget refusal, `project-folder-refused` for the
+    /// refusals of a project folder, `refused` for any other error.
+    pub fn widget_code(&self) -> &'static str {
+        match self {
+            Self::UnknownWidget(_) => "unknown-widget",
+            Self::UndeclaredCommand(_) => "undeclared-command",
+            Self::UndeclaredLink(_) => "undeclared-link",
+            Self::AddressOutsideLink(_) => "address-outside-link",
+            Self::NoProjectToRun => "no-project",
+            Self::ProgramNotFound(_) => "program-not-found",
+            Self::BatchProgramRefused(_) => "batch-program-refused",
+            Self::ProgramNotExe(_) => "program-not-exe",
+            Self::CommandAlreadyRunning(_) => "already-running",
+            Self::CommandTimedOut(_) => "timed-out",
+            Self::CommandFailed(_) => "command-failed",
+            Self::OpenNotSupported => "open-not-supported",
+            Self::OpenFailed(_) => "open-failed",
+            Self::FolderNotAbsolute
+            | Self::FolderNotFound
+            | Self::NotADirectory
+            | Self::FolderNotRegistered
+            | Self::ProjectFolderMissing(_) => "project-folder-refused",
+            _ => "refused",
+        }
+    }
+}
+
+/// The refusal of a widget request, as the webview receives it: the
+/// [`AppError::widget_code`] of the error and its `Display` text as `reason`.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct WidgetRefusal {
+    /// Short, stable code a widget can react to.
+    pub code: &'static str,
+    /// Message readable by the widget author.
+    pub reason: String,
+}
+
+impl From<AppError> for WidgetRefusal {
+    /// Builds the refusal of `error`, with its code and its message.
+    fn from(error: AppError) -> Self {
+        Self {
+            code: error.widget_code(),
+            reason: error.to_string(),
+        }
     }
 }
 
@@ -388,6 +423,65 @@ mod tests {
         assert_eq!(
             AppError::ProjectsReadOnly.to_string(),
             "the project list is read-only until the app restarts: its file could not be loaded nor copied aside"
+        );
+    }
+
+    #[test]
+    fn each_widget_refusal_has_its_code() {
+        for (error, code) in [
+            (AppError::UnknownWidget("x".into()), "unknown-widget"),
+            (
+                AppError::UndeclaredCommand("x".into()),
+                "undeclared-command",
+            ),
+            (AppError::UndeclaredLink("x".into()), "undeclared-link"),
+            (
+                AppError::AddressOutsideLink("x".into()),
+                "address-outside-link",
+            ),
+            (AppError::NoProjectToRun, "no-project"),
+            (AppError::ProgramNotFound("git".into()), "program-not-found"),
+            (
+                AppError::BatchProgramRefused("npm".into()),
+                "batch-program-refused",
+            ),
+            (AppError::ProgramNotExe("npm".into()), "program-not-exe"),
+            (
+                AppError::CommandAlreadyRunning("x".into()),
+                "already-running",
+            ),
+            (
+                AppError::CommandTimedOut(std::time::Duration::from_secs(20)),
+                "timed-out",
+            ),
+            (AppError::CommandFailed("denied".into()), "command-failed"),
+            (AppError::OpenNotSupported, "open-not-supported"),
+            (AppError::OpenFailed("denied".into()), "open-failed"),
+            (AppError::FolderNotAbsolute, "project-folder-refused"),
+            (AppError::FolderNotFound, "project-folder-refused"),
+            (AppError::NotADirectory, "project-folder-refused"),
+            (AppError::FolderNotRegistered, "project-folder-refused"),
+            (
+                AppError::ProjectFolderMissing("alpha".into()),
+                "project-folder-refused",
+            ),
+            (AppError::UnknownTab(1), "refused"),
+        ] {
+            assert_eq!(error.widget_code(), code, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn widget_refusal_serializes_code_and_reason() {
+        let json =
+            serde_json::to_value(WidgetRefusal::from(AppError::ProgramNotFound("git".into())))
+                .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "code": "program-not-found",
+                "reason": "the program \"git\" is not on the PATH",
+            })
         );
     }
 }

@@ -146,7 +146,7 @@ fn send_to_app(_url: &str) -> bool {
 ///
 /// # Errors
 /// The system folder cannot be found, or the opener cannot be started.
-#[cfg(all(windows, debug_assertions))]
+#[cfg(windows)]
 pub fn open_detached(url: &str) -> std::io::Result<()> {
     windows::open_detached(url)
 }

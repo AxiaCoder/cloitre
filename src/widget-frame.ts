@@ -155,6 +155,24 @@ function isRunOutput(value: unknown): value is RunOutput {
   return typeof output.exitCode === "number" && typeof output.stdout === "string" && typeof output.stderr === "string";
 }
 
+/** Code of a refusal of Rust that carries no code of its own. */
+export const GENERIC_REFUSAL_CODE = "refused";
+
+/**
+ * Reads the rejection `error` of `widget_request`: its `code` and `reason`
+ * when it is an object carrying them as strings. A missing or non-string
+ * `code` gives {@link GENERIC_REFUSAL_CODE}; a missing or non-string `reason`
+ * gives the error's message or text.
+ */
+export function refusalOf(error: unknown): { code: string; reason: string } {
+  const fields = typeof error === "object" && error !== null ? (error as Record<string, unknown>) : {};
+  return {
+    code: typeof fields.code === "string" ? fields.code : GENERIC_REFUSAL_CODE,
+    reason:
+      typeof fields.reason === "string" ? fields.reason : error instanceof Error ? error.message : String(error),
+  };
+}
+
 /**
  * Handles message data `data` received from a widget: answers a refused
  * message with its refusal, forwards `run` and `open` to Rust, answers an
@@ -183,10 +201,11 @@ export async function handleWidgetMessage(data: unknown, handlers: WidgetMessage
         handlers.reply(
           isRunOutput(output)
             ? resultMessage(routed.id, output.exitCode, output.stdout, output.stderr)
-            : refused("run", "the command returned no readable result"),
+            : refused("run", "unreadable-result", "the command returned no readable result"),
         );
       } catch (error: unknown) {
-        handlers.reply(refused(routed.request, error instanceof Error ? error.message : String(error)));
+        const refusal = refusalOf(error);
+        handlers.reply(refused(routed.request, refusal.code, refusal.reason));
       }
   }
 }

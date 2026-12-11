@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "What the main window may call: the session, recording, project and tab commands, reading the paths of the files copied to the clipboard, keeping the computer from sleeping, listing the known widgets, asking for a widget request and recovering a frozen widget (development builds only), listening to the events the app emits, and checking, downloading and installing an update.",
+  "description": "What the main window may call: the session, recording, project and tab commands, reading the paths of the files copied to the clipboard, keeping the computer from sleeping, listing the known widgets, asking for a widget request and recovering a frozen widget, listening to the events the app emits, and checking, downloading and installing an update.",
   "windows": ["main"],
   "permissions": [
     "allow-pty-spawn",
