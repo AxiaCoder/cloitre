@@ -1,6 +1,6 @@
 import { clipboardFilePaths, clipboardPaste } from "./clipboard";
 import { type PathStyle, pathStyleOf, TAB_ATTRIBUTE } from "./dropped-paths";
-import { decideKey, imagePasteKey } from "./keys";
+import { decideKey, imagePasteKey, NEWLINE_SEQUENCE } from "./keys";
 import type { SpawnMode } from "./pty";
 import { isFailedResume } from "./resume";
 import { SessionSlot, type TerminalSize } from "./session";
@@ -184,6 +184,16 @@ export class TabPane extends Pane {
         }, 0);
       }
       if (decision === "paste" || decision === "copy") {
+        return false;
+      }
+      if (decision === "newline") {
+        event.preventDefault();
+        if (event.type === "keydown") {
+          handlers.onInput();
+          this.slot.write(NEWLINE_SEQUENCE).catch((error: unknown) => {
+            handlers.onError(error);
+          });
+        }
         return false;
       }
       event.preventDefault();
