@@ -16,7 +16,15 @@ export type KeyDecision =
    * default action must not be prevented, so the browser fires its native `copy` event, which
    * xterm.js fills with the selection.
    */
-  | "copy";
+  | "copy"
+  /**
+   * Shift+Enter: the app sends {@link NEWLINE_SEQUENCE} to the session on the keydown, and
+   * xterm.js never sees the key, which it would send as a plain Enter.
+   */
+  | "newline";
+
+/** What `claude` reads as a line break rather than a submit: Escape then Enter, as for Alt+Enter. */
+export const NEWLINE_SEQUENCE = "\x1b\r";
 
 /** The virtual key code of the V key, the same on every keyboard layout. */
 const VIRTUAL_KEY_V = 86;
@@ -46,6 +54,10 @@ export function decideKey(event: KeyInput, hasSelection: boolean): KeyDecision {
   const noModifier = !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey;
   if (event.code === "F9" && noModifier) {
     return "mark";
+  }
+  const isEnter = event.code === "Enter" || event.code === "NumpadEnter";
+  if (isEnter && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    return "newline";
   }
   const ctrlWithoutAltOrMeta = event.ctrlKey && !event.altKey && !event.metaKey;
   if (ctrlWithoutAltOrMeta && event.keyCode === VIRTUAL_KEY_V) {

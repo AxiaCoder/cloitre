@@ -18,6 +18,29 @@ function key(fields: Partial<KeyInput>): KeyInput {
 }
 
 describe("decideKey", () => {
+  it("turns Shift+Enter into a line break instead of an Enter", () => {
+    expect(decideKey(key({ code: "Enter", key: "Enter", keyCode: 13, shiftKey: true }), false)).toBe("newline");
+  });
+
+  it("turns Shift+Enter into a line break on the numpad Enter too", () => {
+    expect(decideKey(key({ code: "NumpadEnter", key: "Enter", keyCode: 13, shiftKey: true }), false)).toBe(
+      "newline",
+    );
+  });
+
+  it("sends a plain Enter to the terminal", () => {
+    expect(decideKey(key({ code: "Enter", key: "Enter", keyCode: 13 }), false)).toBe("terminal");
+  });
+
+  it("sends Ctrl+Shift+Enter and Alt+Shift+Enter to the terminal", () => {
+    expect(decideKey(key({ code: "Enter", key: "Enter", keyCode: 13, shiftKey: true, ctrlKey: true }), false)).toBe(
+      "terminal",
+    );
+    expect(decideKey(key({ code: "Enter", key: "Enter", keyCode: 13, shiftKey: true, altKey: true }), false)).toBe(
+      "terminal",
+    );
+  });
+
   it("leaves Ctrl+V to the browser paste instead of sending ^V", () => {
     expect(decideKey(key({ code: "KeyV", key: "v", keyCode: 86, ctrlKey: true }), false)).toBe("paste");
   });
