@@ -866,6 +866,64 @@ describe("TabPane input", () => {
       vi.useRealTimers();
     }
   });
+
+  describe("Enter keys", () => {
+    const enterKey = (pane: TabPane, type: string, modifiers: { shiftKey?: boolean; ctrlKey?: boolean } = {}) => {
+      const event = {
+        type,
+        repeat: false,
+        code: "Enter",
+        key: "Enter",
+        keyCode: 13,
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: false,
+        metaKey: false,
+        ...modifiers,
+        preventDefault: vi.fn(),
+      };
+      return { event, passed: terminalOf(pane).keyHandler(event as unknown as KeyboardEvent) };
+    };
+
+    it("sends Shift+Enter to the session as a line break, once per press, and keeps it from the terminal", async () => {
+      const { handlers } = recorder();
+      const inputs: string[] = [];
+      const pane = openPane(1, { ...handlers, onInput: () => inputs.push("input") });
+      await pane.start("new", FOLDER);
+      const strokes = ["keydown", "keypress", "keyup"].map((type) => enterKey(pane, type, { shiftKey: true }));
+      await settle();
+      expect(strokes.map((stroke) => stroke.passed)).toEqual([false, false, false]);
+      for (const stroke of strokes) {
+        expect(stroke.event.preventDefault).toHaveBeenCalled();
+      }
+      expect(calls("pty_write")).toEqual([{ id: 1, data: "\x1b\r" }]);
+      expect(inputs).toEqual(["input"]);
+    });
+
+    it("leaves a plain Enter and Ctrl+Shift+Enter to the terminal", async () => {
+      const { handlers } = recorder();
+      const pane = openPane(1, handlers);
+      await pane.start("new", FOLDER);
+      const plain = enterKey(pane, "keydown");
+      const ctrlShift = enterKey(pane, "keydown", { shiftKey: true, ctrlKey: true });
+      await settle();
+      expect([plain.passed, ctrlShift.passed]).toEqual([true, true]);
+      expect(plain.event.preventDefault).not.toHaveBeenCalled();
+      expect(calls("pty_write")).toEqual([]);
+    });
+
+    it("reports a failed Shift+Enter write to the page", async () => {
+      const { events, handlers } = recorder();
+      const pane = openPane(1, handlers);
+      await pane.start("new", FOLDER);
+      tauri.invoke.mockImplementation((command) =>
+        command === "pty_write" ? Promise.reject(new Error("gone")) : Promise.resolve(),
+      );
+      enterKey(pane, "keydown", { shiftKey: true });
+      await settle();
+      expect(events).toEqual(["error Error: gone"]);
+    });
+  });
 });
 
 describe("TabPane.pasteText", () => {
