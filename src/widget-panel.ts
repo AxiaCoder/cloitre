@@ -18,6 +18,7 @@ import {
   type ColumnItem,
   type ColumnState,
   type WidgetEntry,
+  type WidgetScope,
 } from "./widget-column";
 import { createWidgetFrame, widgetFileUrl, type FrameStatus, type WidgetFrame } from "./widget-frame";
 
@@ -157,7 +158,11 @@ class WidgetPanel implements WidgetPanelHandle {
     void this.refreshList();
   }
 
-  /** Notes the shown project, reloading the project widgets with its folder when it changed, and redraws the header. */
+  /**
+   * Notes the shown project, reloading the project widgets with its folder
+   * when it changed, pointing the requests of the global widgets at it without
+   * reloading them, and redraws the header.
+   */
   showProject(project: ShownProject | undefined): void {
     this.project = project;
     const path = project?.path ?? "";
@@ -165,6 +170,11 @@ class WidgetPanel implements WidgetPanelHandle {
     this.projectPath = path;
     for (const id of reload) {
       this.frames.get(id)?.frame.load(path);
+    }
+    for (const entry of this.entries) {
+      if (entry.status === "ready" && entry.scope === "global") {
+        this.frames.get(entry.id)?.frame.runIn(path);
+      }
     }
     this.render();
   }
@@ -193,16 +203,30 @@ class WidgetPanel implements WidgetPanelHandle {
     for (const entry of ready.values()) {
       const record = this.frames.get(entry.id);
       if (record === undefined) {
-        this.startFrame(entry.id, entry.name, entry.scope === "project" ? this.projectPath : undefined);
+        this.startFrame(entry.id, entry.name, entry.scope);
       } else if (record.status.kind === "failed") {
-        record.frame.load(entry.scope === "project" ? this.projectPath : undefined);
+        this.loadFrame(record.frame, entry.scope);
       }
     }
     this.render();
   }
 
-  /** Creates the frame of widget `id`, named `name`, and loads it for project folder `projectPath`. */
-  private startFrame(id: string, name: string, projectPath: string | undefined): void {
+  /**
+   * Loads `frame` of a widget of scope `scope`: a project widget for the shown
+   * project's folder; a global widget for no project, its requests run in the
+   * shown project's folder.
+   */
+  private loadFrame(frame: WidgetFrame, scope: WidgetScope): void {
+    if (scope === "project") {
+      frame.load(this.projectPath);
+    } else {
+      frame.load(undefined);
+      frame.runIn(this.projectPath);
+    }
+  }
+
+  /** Creates the frame of widget `id`, named `name`, of scope `scope`, and loads it. */
+  private startFrame(id: string, name: string, scope: WidgetScope): void {
     const frame = createWidgetFrame(id, name, {
       status: (status) => {
         const record = this.frames.get(id);
@@ -223,7 +247,7 @@ class WidgetPanel implements WidgetPanelHandle {
     });
     this.frames.set(id, { frame, status: { kind: "starting" } });
     this.body.append(frame.element);
-    frame.load(projectPath);
+    this.loadFrame(frame, scope);
   }
 
   /** Replaces the column state with `column` and redraws. */

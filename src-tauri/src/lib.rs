@@ -548,14 +548,28 @@ mod tests {
 
     #[test]
     fn release_csp_frames_the_bundled_widgets_and_dev_csp_the_test_widgets_too() {
-        assert_eq!(bundled_widget_ids(), ["github"]);
+        assert_eq!(bundled_widget_ids(), ["github", "github-inbox"]);
         assert_eq!(
             csp_sources("csp", "frame-src"),
-            ["http://widget.github.localhost", "widget:"]
+            [
+                "http://widget.github-inbox.localhost",
+                "http://widget.github.localhost",
+                "widget:"
+            ]
+        );
+        assert_eq!(
+            csp_sources("csp", "img-src"),
+            [
+                "'self'",
+                "http://widget.github-inbox.localhost",
+                "http://widget.github.localhost",
+                "widget:"
+            ]
         );
         assert_eq!(
             csp_sources("devCsp", "frame-src"),
             [
+                "http://widget.github-inbox.localhost",
                 "http://widget.github.localhost",
                 "http://widget.probe-a.localhost",
                 "http://widget.probe-b.localhost",

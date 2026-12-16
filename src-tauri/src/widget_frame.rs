@@ -62,11 +62,44 @@ const GITHUB_FILES: &[File] = &[
     ),
 ];
 
+/// The files of the GitHub inbox widget of `widget-github-inbox/`, which lists
+/// the open pull requests waiting on the signed-in user, in every repository.
+const GITHUB_INBOX_FILES: &[File] = &[
+    (
+        "index.html",
+        "text/html; charset=utf-8",
+        include_str!("../widget-github-inbox/index.html"),
+    ),
+    (
+        "style.css",
+        "text/css; charset=utf-8",
+        include_str!("../widget-github-inbox/style.css"),
+    ),
+    (
+        "logic.js",
+        "text/javascript; charset=utf-8",
+        include_str!("../widget-github-inbox/logic.js"),
+    ),
+    (
+        "widget.js",
+        "text/javascript; charset=utf-8",
+        include_str!("../widget-github-inbox/widget.js"),
+    ),
+    (
+        "icon.svg",
+        SVG_CONTENT_TYPE,
+        include_str!("../widget-github-inbox/icon.svg"),
+    ),
+];
+
 /// The content type of a served `.svg` file.
 const SVG_CONTENT_TYPE: &str = "image/svg+xml";
 
 /// The files served for each widget bundled with every build.
-const BUNDLED_WIDGET_FILES: &[(&str, &[File])] = &[("github", GITHUB_FILES)];
+const BUNDLED_WIDGET_FILES: &[(&str, &[File])] = &[
+    ("github", GITHUB_FILES),
+    ("github-inbox", GITHUB_INBOX_FILES),
+];
 
 /// The files served for each test widget, in development builds and test runs only.
 #[cfg(any(debug_assertions, test))]
@@ -259,16 +292,19 @@ base-uri 'none'; form-action 'none'";
         assert_eq!(served, known);
         let names: Vec<&str> = PROBE_FILES.iter().map(|(name, _, _)| *name).collect();
         assert_eq!(names, ["index.html", "probe.js", "icon.svg"]);
-        assert_eq!(
-            served_paths("github"),
-            [
-                "index.html",
-                "style.css",
-                "logic.js",
-                "widget.js",
-                "icon.svg"
-            ]
-        );
+        for id in ["github", "github-inbox"] {
+            assert_eq!(
+                served_paths(id),
+                [
+                    "index.html",
+                    "style.css",
+                    "logic.js",
+                    "widget.js",
+                    "icon.svg"
+                ],
+                "{id}"
+            );
+        }
     }
 
     #[test]
@@ -318,6 +354,53 @@ base-uri 'none'; form-action 'none'";
         }
         for path in ["/probe.js", "/manifest.json"] {
             let response = respond(Some("github.localhost"), path);
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        }
+    }
+
+    #[test]
+    fn serves_each_file_of_the_github_inbox_widget_with_its_type_and_csp() {
+        for (path, content_type, body) in [
+            (
+                "/index.html",
+                "text/html; charset=utf-8",
+                include_str!("../widget-github-inbox/index.html"),
+            ),
+            (
+                "/style.css",
+                "text/css; charset=utf-8",
+                include_str!("../widget-github-inbox/style.css"),
+            ),
+            (
+                "/logic.js",
+                "text/javascript; charset=utf-8",
+                include_str!("../widget-github-inbox/logic.js"),
+            ),
+            (
+                "/widget.js",
+                "text/javascript; charset=utf-8",
+                include_str!("../widget-github-inbox/widget.js"),
+            ),
+            (
+                "/icon.svg",
+                "image/svg+xml",
+                include_str!("../widget-github-inbox/icon.svg"),
+            ),
+        ] {
+            let response = respond(Some("github-inbox.localhost"), path);
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                header_of(&response, header::CONTENT_TYPE),
+                Some(content_type)
+            );
+            assert_eq!(
+                header_of(&response, header::CONTENT_SECURITY_POLICY),
+                Some(expected_csp("github-inbox").as_str())
+            );
+            assert_eq!(response.body(), body.as_bytes(), "{path}");
+        }
+        for path in ["/probe.js", "/manifest.json"] {
+            let response = respond(Some("github-inbox.localhost"), path);
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
         }
     }

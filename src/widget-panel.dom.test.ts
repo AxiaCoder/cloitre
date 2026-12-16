@@ -10,17 +10,31 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 const frameEvents = new Map<string, FrameEvents>();
 
+/** What the panel asked of each frame, by widget id: `load` and `runIn` calls with their folder, in order. */
+const frameCalls = new Map<string, [string, string | undefined][]>();
+
 vi.mock("./widget-frame", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./widget-frame")>()),
   createWidgetFrame: (widgetId: string, _name: string, events: FrameEvents): WidgetFrame => {
     frameEvents.set(widgetId, events);
-    return { element: document.createElement("div"), load: () => undefined, dispose: () => undefined };
+    const calls: [string, string | undefined][] = [];
+    frameCalls.set(widgetId, calls);
+    return {
+      element: document.createElement("div"),
+      load: (path) => {
+        calls.push(["load", path]);
+      },
+      runIn: (path) => {
+        calls.push(["runIn", path]);
+      },
+      dispose: () => undefined,
+    };
   },
 }));
 
 import { invoke } from "@tauri-apps/api/core";
 
-import { mountWidgetPanel } from "./widget-panel";
+import { mountWidgetPanel, type WidgetPanelHandle } from "./widget-panel";
 
 /** The column icon of widget `id`, if shown. */
 function iconOf(id: string): HTMLElement | null {
@@ -37,18 +51,22 @@ function eventsOf(id: string): FrameEvents {
 }
 
 describe("mountWidgetPanel", () => {
+  let panel: WidgetPanelHandle;
+
   beforeEach(async () => {
     frameEvents.clear();
+    frameCalls.clear();
     document.body.replaceChildren();
     vi.mocked(invoke).mockResolvedValue([
       { status: "ready", id: "notes", name: "Notes and reminders", label: "Notes", icon: "icons/notes.svg", scope: "global" },
       { status: "refused", name: "Broken widget", reason: "the widget icon is missing" },
+      { status: "ready", id: "builds", name: "Builds", label: "Builds", icon: "icon.svg", scope: "project" },
     ]);
     const workspace = document.createElement("div");
     const work = document.createElement("div");
     workspace.append(work);
     document.body.append(workspace);
-    mountWidgetPanel(workspace, work);
+    panel = mountWidgetPanel(workspace, work);
     await vi.waitFor(() => {
       expect(iconOf("notes")).not.toBeNull();
     });
@@ -77,6 +95,47 @@ describe("mountWidgetPanel", () => {
   it("puts no widget image into the page", () => {
     expect(document.querySelector(".widget-column img, .widget-column object, .widget-column embed")).toBeNull();
     expect(document.querySelector(".widget-column [data-widget='notes'] svg")).toBeNull();
+  });
+
+  it("loads a global widget once, for no project, and points its requests at each shown project's folder", () => {
+    panel.showProject({ name: "alpha", path: "/projects/alpha" });
+    panel.showProject({ name: "beta", path: "/projects/beta" });
+
+    expect(frameCalls.get("notes")).toEqual([
+      ["load", undefined],
+      ["runIn", ""],
+      ["runIn", "/projects/alpha"],
+      ["runIn", "/projects/beta"],
+    ]);
+  });
+
+  it("reloads a project widget with each new project's folder and never points it elsewhere", () => {
+    panel.showProject({ name: "alpha", path: "/projects/alpha" });
+    panel.showProject({ name: "alpha", path: "/projects/alpha" });
+    panel.showProject({ name: "beta", path: "/projects/beta" });
+
+    expect(frameCalls.get("builds")).toEqual([
+      ["load", ""],
+      ["load", "/projects/alpha"],
+      ["load", "/projects/beta"],
+    ]);
+  });
+
+  it("reloads a failed global widget for no project, its requests still in the shown project's folder", async () => {
+    panel.showProject({ name: "alpha", path: "/projects/alpha" });
+    iconOf("notes")?.click();
+    eventsOf("notes").status({ kind: "failed", reason: "it broke" });
+    const calls = frameCalls.get("notes") ?? [];
+    const before = calls.length;
+
+    [...document.querySelectorAll<HTMLButtonElement>(".widget-panel button")].find((element) => element.textContent === "Try again")?.click();
+
+    await vi.waitFor(() => {
+      expect(calls.slice(before)).toEqual([
+        ["load", undefined],
+        ["runIn", "/projects/alpha"],
+      ]);
+    });
   });
 
   it("hides the icon of a widget that asks it", () => {

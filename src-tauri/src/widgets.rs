@@ -17,7 +17,10 @@ pub const MANIFEST_VERSION: u64 = 1;
 pub const MAX_LABEL_CHARS: usize = 8;
 
 /// The manifests of the widgets bundled with every build, embedded in the binary.
-pub const BUNDLED_MANIFESTS: &[&str] = &[include_str!("../widget-github/manifest.json")];
+pub const BUNDLED_MANIFESTS: &[&str] = &[
+    include_str!("../widget-github/manifest.json"),
+    include_str!("../widget-github-inbox/manifest.json"),
+];
 
 /// The manifests of the test widgets, embedded in development builds and test runs only.
 #[cfg(any(debug_assertions, test))]
@@ -484,7 +487,6 @@ pub enum Approved {
 ///
 /// # Errors
 /// [`AppError::UnknownWidget`]; [`AppError::UndeclaredCommand`];
-/// [`AppError::NoProjectToRun`] for a command of a global widget;
 /// [`AppError::UndeclaredLink`]; [`AppError::AddressOutsideLink`] when `url` is
 /// missing or not under the link.
 pub fn check_request(
@@ -504,10 +506,7 @@ pub fn check_request(
                 .commands
                 .get(id)
                 .ok_or_else(|| AppError::UndeclaredCommand(id.to_owned()))?;
-            match widget.scope {
-                WidgetScope::Project => Ok(Approved::Run(line.clone())),
-                WidgetScope::Global => Err(AppError::NoProjectToRun),
-            }
+            Ok(Approved::Run(line.clone()))
         }
         RequestKind::Open => {
             let link = widget
@@ -587,7 +586,7 @@ mod tests {
             .into_iter()
             .map(|widget| widget.id)
             .collect();
-        assert_eq!(ids, ["github", "probe-a", "probe-b"]);
+        assert_eq!(ids, ["github", "github-inbox", "probe-a", "probe-b"]);
     }
 
     #[test]
@@ -934,6 +933,7 @@ mod tests {
             labels,
             [
                 ("PRs".to_owned(), "icon.svg".to_owned()),
+                ("My PRs".to_owned(), "icon.svg".to_owned()),
                 ("Probe A".to_owned(), "icon.svg".to_owned()),
                 ("Probe B".to_owned(), "icon.svg".to_owned())
             ]
@@ -980,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn the_embedded_widgets_are_github_and_a_probe_in_projects_and_a_global_probe() {
+    fn the_embedded_widgets_are_github_and_a_probe_in_projects_and_the_github_inbox_and_a_probe_global() {
         let scopes: Vec<(String, WidgetScope)> = known_widgets()
             .into_iter()
             .map(|widget| (widget.id, widget.scope))
@@ -989,6 +989,7 @@ mod tests {
             scopes,
             [
                 ("github".to_owned(), WidgetScope::Project),
+                ("github-inbox".to_owned(), WidgetScope::Global),
                 ("probe-a".to_owned(), WidgetScope::Project),
                 ("probe-b".to_owned(), WidgetScope::Global)
             ]
@@ -1020,6 +1021,49 @@ mod tests {
             )]
         );
         let links: Vec<(&str, &str)> = github
+            .links
+            .iter()
+            .map(|(id, url)| (id.as_str(), url.as_str()))
+            .collect();
+        assert_eq!(links, [("github", "https://github.com/")]);
+    }
+
+    #[test]
+    fn the_github_inbox_widget_runs_only_the_two_searches_and_the_login_and_opens_only_github() {
+        let inbox = parse_manifest(include_str!("../widget-github-inbox/manifest.json")).unwrap();
+        assert_eq!(inbox.id, "github-inbox");
+        assert_eq!(inbox.name, "My pull requests");
+        assert_eq!(inbox.label, "My PRs");
+        assert_eq!(inbox.scope, WidgetScope::Global);
+        let commands: Vec<(&str, Vec<&str>)> = inbox
+            .commands
+            .iter()
+            .map(|(id, line)| (id.as_str(), line.iter().map(String::as_str).collect()))
+            .collect();
+        let search = |filter: &'static str| {
+            vec![
+                "gh",
+                "search",
+                "prs",
+                filter,
+                "@me",
+                "--state",
+                "open",
+                "--limit",
+                "100",
+                "--json",
+                "number,title,repository,author,assignees,url",
+            ]
+        };
+        assert_eq!(
+            commands,
+            [
+                ("inbox", search("--involves")),
+                ("login", vec!["gh", "api", "user", "--jq", ".login"]),
+                ("review", search("--review-requested")),
+            ]
+        );
+        let links: Vec<(&str, &str)> = inbox
             .links
             .iter()
             .map(|(id, url)| (id.as_str(), url.as_str()))
@@ -1120,7 +1164,7 @@ mod tests {
                 WidgetEntry::Refused { .. } => None,
             })
             .collect();
-        assert_eq!(ids, ["github", "probe-a", "probe-b"]);
+        assert_eq!(ids, ["github", "github-inbox", "probe-a", "probe-b"]);
     }
 
     #[test]
@@ -1276,11 +1320,14 @@ mod tests {
     }
 
     #[test]
-    fn a_command_of_a_global_widget_is_refused() {
+    fn a_declared_command_of_a_global_widget_is_approved_like_one_of_a_project_widget() {
         let global = parse_manifest(include_str!("../widget-probe/probe-b.manifest.json")).unwrap();
-        let refusal =
-            check_request(&[global], "probe-b", RequestKind::Run, "echo", None).unwrap_err();
-        assert_eq!(refusal, AppError::NoProjectToRun);
+        assert_eq!(global.scope, WidgetScope::Global);
+        let line = global.commands["echo"].clone();
+        assert_eq!(
+            check_request(&[global], "probe-b", RequestKind::Run, "echo", None),
+            Ok(Approved::Run(line))
+        );
     }
 
     #[test]
@@ -1500,6 +1547,6 @@ mod tests {
             .iter()
             .map(|source| parse_manifest(source).unwrap().id)
             .collect();
-        assert_eq!(ids, ["github"]);
+        assert_eq!(ids, ["github", "github-inbox"]);
     }
 }
