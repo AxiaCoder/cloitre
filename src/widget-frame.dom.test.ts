@@ -257,6 +257,28 @@ describe("createWidgetFrame requests", () => {
     });
   });
 
+  it("sends the folder set by runIn, without reloading the frame", async () => {
+    port = greet(frame, undefined);
+    frame.runIn("/projects/alpha");
+    frame.runIn("/projects/beta");
+    port.postMessage({ type: "run", commandId: "echo" });
+
+    await vi.waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("widget_request", expect.objectContaining({ kind: "run", projectPath: "/projects/beta" }));
+    });
+    expect(frame.element.querySelectorAll("iframe")).toHaveLength(1);
+  });
+
+  it("sends the project of a later load rather than an earlier runIn", async () => {
+    frame.runIn("/projects/alpha");
+    port = greet(frame, "/projects/beta");
+    port.postMessage({ type: "run", commandId: "echo" });
+
+    await vi.waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("widget_request", expect.objectContaining({ kind: "run", projectPath: "/projects/beta" }));
+    });
+  });
+
   it("sends no project for a global widget", async () => {
     port = greet(frame, undefined);
     port.postMessage({ type: "run", commandId: "echo" });

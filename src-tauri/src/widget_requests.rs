@@ -756,6 +756,14 @@ mod tests {
         .unwrap()
     }
 
+    /// Returns [`sample_widget`] with the `global` scope.
+    fn global_sample_widget() -> Manifest {
+        Manifest {
+            scope: crate::widgets::WidgetScope::Global,
+            ..sample_widget()
+        }
+    }
+
     /// Returns a `run` of command `build` of widget `sample` in folder `project_path`.
     fn build_in(project_path: Option<&str>) -> WidgetRequest {
         WidgetRequest {
@@ -805,6 +813,31 @@ mod tests {
                 &build_in(other.to_str())
             ),
             Err(AppError::FolderNotRegistered)
+        );
+    }
+
+    #[test]
+    fn a_run_of_a_global_widget_needs_a_registered_project_folder_and_runs_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, alpha) = store_with_project(dir.path());
+        let other = dir.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        let running = RunningWidgets::default();
+        let widgets = [global_sample_widget()];
+        for project_path in [None, Some("")] {
+            assert_eq!(
+                carry_out(&store, &running, &widgets, &build_in(project_path)),
+                Err(AppError::NoProjectToRun),
+                "{project_path:?}"
+            );
+        }
+        assert_eq!(
+            carry_out(&store, &running, &widgets, &build_in(other.to_str())),
+            Err(AppError::FolderNotRegistered)
+        );
+        assert_eq!(
+            carry_out(&store, &running, &widgets, &build_in(alpha.to_str())),
+            Err(AppError::ProgramNotFound("no-such-tool-anywhere".to_owned()))
         );
     }
 

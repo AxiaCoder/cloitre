@@ -70,7 +70,7 @@ pub enum AppError {
     UndeclaredLink(String),
     /// The address to open is missing, or is not under the declared link with this id.
     AddressOutsideLink(String),
-    /// A command was asked by a global widget, or with no project shown: it has no folder to run in.
+    /// A command was asked with no project shown: it has no folder to run in.
     NoProjectToRun,
     /// The program of a declared command was not found on the app's `PATH`; carries its name.
     ProgramNotFound(String),

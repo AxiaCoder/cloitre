@@ -1,0 +1,42 @@
+{
+  "login": {
+    "exitCode": 0,
+    "stdout": "octo\n",
+    "stderr": ""
+  },
+  "review": {
+    "exitCode": 0,
+    "stdout": "[{\"assignees\":[],\"author\":{\"id\":\"U_1\",\"is_bot\":false,\"login\":\"someone\",\"type\":\"User\",\"url\":\"https://github.com/someone\"},\"number\":7,\"repository\":{\"name\":\"tools\",\"nameWithOwner\":\"example/tools\"},\"title\":\"feat: add a parser\",\"url\":\"https://github.com/example/tools/pull/7\"}]\n",
+    "stderr": ""
+  },
+  "inbox": {
+    "exitCode": 0,
+    "stdout": "[{\"assignees\":[],\"author\":{\"id\":\"U_2\",\"is_bot\":false,\"login\":\"octo\",\"type\":\"User\",\"url\":\"https://github.com/octo\"},\"number\":132,\"repository\":{\"name\":\"demo\",\"nameWithOwner\":\"octo/demo\"},\"title\":\"chore: release\",\"url\":\"https://github.com/octo/demo/pull/132\"},{\"assignees\":[{\"id\":\"U_2\",\"login\":\"octo\"}],\"author\":{\"id\":\"U_1\",\"is_bot\":false,\"login\":\"someone\",\"type\":\"User\",\"url\":\"https://github.com/someone\"},\"number\":12,\"repository\":{\"name\":\"site\",\"nameWithOwner\":\"example/site\"},\"title\":\"fix: broken link\",\"url\":\"https://github.com/example/site/pull/12\"},{\"assignees\":[],\"author\":{\"id\":\"U_1\",\"is_bot\":false,\"login\":\"someone\",\"type\":\"User\",\"url\":\"https://github.com/someone\"},\"number\":7,\"repository\":{\"name\":\"tools\",\"nameWithOwner\":\"example/tools\"},\"title\":\"feat: add a parser\",\"url\":\"https://github.com/example/tools/pull/7\"},{\"assignees\":[],\"author\":{\"id\":\"U_3\",\"is_bot\":false,\"login\":\"another\",\"type\":\"User\",\"url\":\"https://github.com/another\"},\"number\":3,\"repository\":{\"name\":\"docs\",\"nameWithOwner\":\"example/docs\"},\"title\":\"docs: mention the CLI\",\"url\":\"https://github.com/example/docs/pull/3\"}]\n",
+    "stderr": ""
+  },
+  "empty": {
+    "exitCode": 0,
+    "stdout": "[]\n",
+    "stderr": ""
+  },
+  "signedOut": {
+    "exitCode": 4,
+    "stdout": "",
+    "stderr": "To get started with GitHub CLI, please run:  gh auth login\n"
+  },
+  "offline": {
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "Get \"https://api.github.com/search/issues?q=is%3Apr\": proxyconnect tcp: dial tcp 127.0.0.1:9: connectex: No connection could be made because the target machine actively refused it.\n"
+  },
+  "expired": {
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "HTTP 401: Bad credentials (https://api.github.com/search/issues?q=is%3Apr)\nTry authenticating with:  gh auth login -h github.com\n"
+  },
+  "rateLimit": {
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "HTTP 403: API rate limit exceeded; resets at 2026-12-09 18:00:00 UTC\n"
+  }
+}

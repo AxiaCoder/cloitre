@@ -234,6 +234,12 @@ export interface WidgetFrame {
   readonly element: HTMLElement;
   /** Replaces the frame with a new one, greeted with `hello` for project folder `projectPath` (`undefined` for a global widget). */
   load: (projectPath: string | undefined) => void;
+  /**
+   * Sets the project folder the widget's requests carry from now on, without
+   * reloading the frame nor changing its `hello`: a global widget follows the
+   * shown project this way. The next {@link WidgetFrame.load} sets it again.
+   */
+  runIn: (projectPath: string | undefined) => void;
   /** Stops watching the widget, closes its port and removes the element. */
   dispose: () => void;
 }
@@ -258,6 +264,7 @@ export function createWidgetFrame(widgetId: string, name: string, events: FrameE
   let frame: HTMLIFrameElement | undefined;
   let port: MessagePort | undefined;
   let projectPath: string | undefined;
+  let requestFolder: string | undefined;
   let recovering = false;
   let running = false;
   let disposed = false;
@@ -282,7 +289,7 @@ export function createWidgetFrame(widgetId: string, name: string, events: FrameE
         reply: (message) => {
           channel.port1.postMessage(message);
         },
-        request: (request, id, url) => invoke("widget_request", { widgetId, kind: request, id, url, projectPath }),
+        request: (request, id, url) => invoke("widget_request", { widgetId, kind: request, id, url, projectPath: requestFolder }),
         alive: () => {
           if (port !== channel.port1) {
             return;
@@ -357,8 +364,12 @@ export function createWidgetFrame(widgetId: string, name: string, events: FrameE
     element,
     load: (path) => {
       projectPath = path;
+      requestFolder = path;
       recovering = false;
       loadFrame();
+    },
+    runIn: (path) => {
+      requestFolder = path;
     },
     dispose: () => {
       disposed = true;

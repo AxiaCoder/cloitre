@@ -1,0 +1,17 @@
+{
+  "manifestVersion": 1,
+  "id": "github-inbox",
+  "name": "My pull requests",
+  "label": "My PRs",
+  "icon": "icon.svg",
+  "scope": "global",
+  "author": "Cloître",
+  "commands": {
+    "inbox": ["gh", "search", "prs", "--involves", "@me", "--state", "open", "--limit", "100", "--json", "number,title,repository,author,assignees,url"],
+    "review": ["gh", "search", "prs", "--review-requested", "@me", "--state", "open", "--limit", "100", "--json", "number,title,repository,author,assignees,url"],
+    "login": ["gh", "api", "user", "--jq", ".login"]
+  },
+  "links": {
+    "github": "https://github.com/"
+  }
+}
