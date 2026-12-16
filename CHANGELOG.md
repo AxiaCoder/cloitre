@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.0](https://github.com/AxiaCoder/cloitre/compare/v0.10.0...v0.11.0) (2026-12-16)
+
+
+### Features
+
+* **widgets:** a global GitHub widget lists every open pull request the user is expected to act on, on every project ([#134](https://github.com/AxiaCoder/cloitre/issues/134)) ([d45b5a9](https://github.com/AxiaCoder/cloitre/commit/d45b5a92deca4d818b6577dcf7472f7680dad335))
+
+
+### Bug Fixes
+
+* **keys:** Shift+Enter sent a plain Enter and submitted the prompt ([#131](https://github.com/AxiaCoder/cloitre/issues/131)) ([3237c41](https://github.com/AxiaCoder/cloitre/commit/3237c416749aecf0baf7efe57ed86a87acd84eb6))
+
 ## [0.10.0](https://github.com/AxiaCoder/cloitre/compare/v0.9.0...v0.10.0) (2026-12-11)
 
 
