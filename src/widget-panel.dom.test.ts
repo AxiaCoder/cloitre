@@ -60,6 +60,7 @@ describe("mountWidgetPanel", () => {
     vi.mocked(invoke).mockResolvedValue([
       { status: "ready", id: "notes", name: "Notes and reminders", label: "Notes", icon: "icons/notes.svg", scope: "global" },
       { status: "refused", name: "Broken widget", reason: "the widget icon is missing" },
+      { status: "ready", id: "builds", name: "Builds", label: "Builds", icon: "icon.svg", scope: "project" },
     ]);
     const workspace = document.createElement("div");
     const work = document.createElement("div");
@@ -106,6 +107,35 @@ describe("mountWidgetPanel", () => {
       ["runIn", "/projects/alpha"],
       ["runIn", "/projects/beta"],
     ]);
+  });
+
+  it("reloads a project widget with each new project's folder and never points it elsewhere", () => {
+    panel.showProject({ name: "alpha", path: "/projects/alpha" });
+    panel.showProject({ name: "alpha", path: "/projects/alpha" });
+    panel.showProject({ name: "beta", path: "/projects/beta" });
+
+    expect(frameCalls.get("builds")).toEqual([
+      ["load", ""],
+      ["load", "/projects/alpha"],
+      ["load", "/projects/beta"],
+    ]);
+  });
+
+  it("reloads a failed global widget for no project, its requests still in the shown project's folder", async () => {
+    panel.showProject({ name: "alpha", path: "/projects/alpha" });
+    iconOf("notes")?.click();
+    eventsOf("notes").status({ kind: "failed", reason: "it broke" });
+    const calls = frameCalls.get("notes") ?? [];
+    const before = calls.length;
+
+    [...document.querySelectorAll<HTMLButtonElement>(".widget-panel button")].find((element) => element.textContent === "Try again")?.click();
+
+    await vi.waitFor(() => {
+      expect(calls.slice(before)).toEqual([
+        ["load", undefined],
+        ["runIn", "/projects/alpha"],
+      ]);
+    });
   });
 
   it("hides the icon of a widget that asks it", () => {

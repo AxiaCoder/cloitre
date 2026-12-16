@@ -133,6 +133,34 @@ describe("GitHub inbox widget page: running the commands", () => {
     expect(postedButAlive(port)).toEqual([...SERIES, run("login"), run("login")]);
   });
 
+  it("starts a new series on Refresh after a failure in the middle of the last one", () => {
+    const port = hello();
+    send(port, result("login"));
+    send(port, result("review", "offline"));
+    byId("refresh").click();
+    expect(postedButAlive(port)).toEqual([run("login"), run("review"), run("login")]);
+  });
+
+  it("starts a new series on Refresh after a command stopped in the middle of the last one", () => {
+    const port = hello();
+    send(port, result("login"));
+    send(port, { type: "refused", request: "run", code: "timed-out", reason: "stopped" });
+    byId("refresh").click();
+    expect(postedButAlive(port)).toEqual([run("login"), run("review"), run("login")]);
+  });
+
+  it("goes on with the series after a run refused as already running, drawing nothing for it", () => {
+    const port = hello();
+    send(port, result("login"));
+    send(port, { type: "refused", request: "run", code: "already-running", reason: "a command is running" });
+    expect(byId("error").hidden).toBe(true);
+    expect(byId("waiting").hidden).toBe(false);
+    send(port, result("review"));
+    send(port, result("inbox"));
+    expect(postedButAlive(port)).toEqual(SERIES);
+    expect(byId("list").querySelectorAll("button.pr")).toHaveLength(4);
+  });
+
   it("starts a new series every 2 minutes, and not sooner", () => {
     const port = hello();
     answerSeries(port);

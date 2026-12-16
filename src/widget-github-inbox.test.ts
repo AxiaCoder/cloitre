@@ -182,6 +182,20 @@ describe("GitHub inbox widget: the merged list", () => {
     expect(logic.mergePrs([pr(9), pr(8)], [pr(1), pr(8), pr(2)], "octo").map((row) => row.number)).toEqual([9, 8, 1, 2]);
   });
 
+  it("lists a pull request given twice by the review search once", () => {
+    const pr: SearchedPr = { number: 5, title: "t", repository: "example/repo", url: "https://github.com/example/repo/pull/5", author: null, assignees: [] };
+    expect(logic.mergePrs([pr, { ...pr }], [], "octo")).toEqual([{ number: 5, title: "t", repository: "example/repo", url: pr.url, reason: "review" }]);
+  });
+
+  it("gives the reason involved to a pull request with no author when the login is unknown to it", () => {
+    const pr: SearchedPr = { number: 6, title: "t", repository: "example/repo", url: "https://github.com/example/repo/pull/6", author: null, assignees: [] };
+    expect(logic.mergePrs([], [pr], "octo").map((row) => row.reason)).toEqual(["involved"]);
+  });
+
+  it("writes an unknown reason as involved", () => {
+    expect(logic.reasonText("unknown")).toBe("involved");
+  });
+
   it("writes each reason", () => {
     expect((["review", "author", "assigned", "involved"] as const).map((reason) => logic.reasonText(reason))).toEqual([
       "review requested",
@@ -206,6 +220,73 @@ describe("GitHub inbox widget: the merged list", () => {
     expect(logic.parseSearch(stdout)).toEqual([]);
     expect(logic.parseSearch("not json")).toBeNull();
     expect(logic.parseSearch("{}")).toBeNull();
+  });
+});
+
+describe("GitHub inbox widget: reading a search", () => {
+  it("reads a missing author as null, a missing repository as empty, and keeps only the logins of the assignees", () => {
+    const stdout = JSON.stringify([
+      { number: 1, title: "a", url: "https://github.com/example/repo/pull/1", assignees: [{ login: "octo" }, null, { id: "x" }, { login: 3 }, "octo"] },
+      { number: 2, title: "b", url: "https://github.com/example/repo/pull/2", author: null, repository: null, assignees: "octo" },
+      { number: 3, title: "c", url: "https://github.com/example/repo/pull/3", author: { login: 7 }, repository: { nameWithOwner: 9 } },
+    ]);
+    expect(logic.parseSearch(stdout)).toEqual([
+      { number: 1, title: "a", repository: "", url: "https://github.com/example/repo/pull/1", author: null, assignees: ["octo"] },
+      { number: 2, title: "b", repository: "", url: "https://github.com/example/repo/pull/2", author: null, assignees: [] },
+      { number: 3, title: "c", repository: "", url: "https://github.com/example/repo/pull/3", author: null, assignees: [] },
+    ]);
+  });
+
+  it("leaves out null and non-object entries", () => {
+    expect(logic.parseSearch(JSON.stringify([null, 3, "pr", { number: 1, title: "a", url: "https://github.com/x/y/pull/1" }]))).toHaveLength(1);
+  });
+});
+
+describe("GitHub inbox widget: reading a failed command", () => {
+  /** The outcome of the login failing with `exitCode` and `stderr`. */
+  const failed = (exitCode: number, stderr: string) =>
+    logic.step(logic.startSeries(), { type: "result", commandId: "login", exitCode, stdout: "", stderr }).outcome;
+
+  it("reads each sign of being offline", () => {
+    for (const stderr of ["error connecting to api.github.com", "dial tcp: lookup api.github.com", "connectex: refused"]) {
+      expect(failed(1, stderr), stderr).toEqual({ kind: "error", error: { kind: "offline" } });
+    }
+  });
+
+  it("reads each sign of an expired session", () => {
+    for (const stderr of ["HTTP 401: Unauthorized", "Bad credentials"]) {
+      expect(failed(1, stderr), stderr).toEqual({ kind: "error", error: { kind: "expired" } });
+    }
+  });
+
+  it("hides on exit code 4 even without the sign-in message", () => {
+    expect(failed(4, "")).toEqual({ kind: "hidden" });
+  });
+
+  it("gives a rate limit without a reset time a null reset", () => {
+    expect(failed(1, "API rate limit already exceeded for user")).toEqual({ kind: "error", error: { kind: "rate-limit", resetAt: null } });
+  });
+
+  it("gives the exit code when stderr is blank", () => {
+    expect(failed(3, " \n ")).toEqual({ kind: "error", error: { kind: "other", detail: "gh exited with code 3" } });
+  });
+
+  it("gives the code of a refusal without a reason", () => {
+    expect(logic.step(logic.startSeries(), { type: "refused", request: "run", code: "undeclared-command" }).outcome).toEqual({
+      kind: "error",
+      error: { kind: "other", detail: "undeclared-command" },
+    });
+  });
+
+  it("ends the series on a refusal in the middle of it", () => {
+    const afterLogin = logic.step(logic.startSeries(), result("login")).series;
+    expect(logic.step(afterLogin, refusedRun("timed-out")).series).toBeNull();
+  });
+
+  it("keeps the series waiting on a run already waiting in the middle of it, then goes on", () => {
+    const afterLogin = logic.step(logic.startSeries(), result("login")).series;
+    expect(logic.step(afterLogin, refusedRun("already-running"))).toEqual({ series: afterLogin, run: null, outcome: { kind: "ignore" } });
+    expect(logic.step(afterLogin, result("review")).run).toBe("inbox");
   });
 });
 
@@ -270,6 +351,17 @@ describe("GitHub inbox widget: what it shows", () => {
     const failing = logic.nextView(listed, seriesOutcome({ inbox: "offline" }));
     expect(failing).toEqual({ hidden: false, prs: ROWS, error: { kind: "offline" } });
     expect(logic.nextView(failing, seriesOutcome())).toEqual(listed);
+  });
+
+  it("keeps the last list when hidden, stays hidden on an error, and is unchanged by an ignored message", () => {
+    const hidden = logic.nextView(listed, { kind: "hidden" });
+    expect(hidden).toEqual({ hidden: true, prs: ROWS, error: null });
+    expect(logic.nextView(hidden, { kind: "error", error: { kind: "offline" } })).toEqual({ hidden: true, prs: ROWS, error: { kind: "offline" } });
+    expect(logic.nextView(listed, { kind: "ignore" })).toBe(listed);
+  });
+
+  it("gives the reset time of a rate limit in its hint", () => {
+    expect(logic.describeError({ kind: "rate-limit", resetAt: "2026-12-09 18:00:00 UTC" }).hint).toBe("Wait until 2026-12-09 18:00:00 UTC, then refresh.");
   });
 
   it("says what to do for each error, the command to run for an expired session", () => {
