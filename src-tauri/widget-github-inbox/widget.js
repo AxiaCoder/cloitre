@@ -6,6 +6,9 @@ const ALIVE_INTERVAL_MS = 1000;
 /** How often the list is refreshed on its own, in milliseconds. */
 const REFRESH_INTERVAL_MS = 2 * 60 * 1000;
 
+/** How long after a series ended without an answer from gh a new one is tried, in milliseconds. */
+const SHORT_RETRY_MS = 5 * 1000;
+
 /** The link id of GitHub in the manifest. */
 const GITHUB_LINK = "github";
 
@@ -68,8 +71,10 @@ function render(view, port) {
 
 /**
  * Talks through `port`: says alive every second, starts a series of commands
- * now, every 2 minutes and on Refresh unless one is under way, asks for each
- * command once the previous one answered, and draws every outcome.
+ * now, every 2 minutes and on Refresh unless one is under way, and 5 seconds
+ * after one ended without an answer from gh (a run refused as already running
+ * or with no project), asks for each command once the previous one answered,
+ * and draws every outcome.
  */
 function start(port) {
   let view = GithubInbox.INITIAL_VIEW;
@@ -88,6 +93,9 @@ function start(port) {
     }
     const { series: after, run, outcome } = GithubInbox.step(series, event.data);
     series = after;
+    if (GithubInbox.retriesSoon(event.data)) {
+      setTimeout(refresh, SHORT_RETRY_MS);
+    }
     if (run !== null) {
       port.postMessage({ type: "run", commandId: run });
     }

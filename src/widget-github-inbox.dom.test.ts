@@ -85,6 +85,18 @@ const run = (commandId: string) => ({ type: "run", commandId });
 
 const SERIES = [run("login"), run("review"), run("inbox")];
 
+/** A wait past the short retry after a series ended with no answer from gh, and well under the 2-minute refresh. */
+const SHORT_RETRY_BOUND_MS = 10 * 1000;
+
+const ALREADY_RUNNING = { type: "refused", request: "run", code: "already-running", reason: "a command is running" };
+
+const NO_PROJECT = { type: "refused", request: "run", code: "no-project", reason: "no project is shown" };
+
+/** The visibility messages `port` posted, in order. */
+function visibility(port: FakePort): unknown[] {
+  return posted(port).filter((message) => (message as { type: string }).type === "visibility");
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   loadWidget();
@@ -149,17 +161,76 @@ describe("GitHub inbox widget page: running the commands", () => {
     expect(postedButAlive(port)).toEqual([run("login"), run("review"), run("login")]);
   });
 
-  it("goes on with the series after a run refused as already running, drawing nothing for it", () => {
+  it("draws nothing for a run refused as already running, and starts a new series on Refresh right after it", () => {
     const port = hello();
-    send(port, result("login"));
-    send(port, { type: "refused", request: "run", code: "already-running", reason: "a command is running" });
+    send(port, ALREADY_RUNNING);
     expect(byId("error").hidden).toBe(true);
     expect(byId("waiting").hidden).toBe(false);
-    send(port, result("review"));
-    send(port, result("inbox"));
-    expect(postedButAlive(port)).toEqual(SERIES);
+    byId("refresh").click();
+    expect(postedButAlive(port)).toEqual([run("login"), run("login")]);
+    answerSeries(port);
     expect(byId("list").querySelectorAll("button.pr")).toHaveLength(4);
   });
+
+  it("tries a new series again shortly, well before 2 minutes, after the login was refused as already running", () => {
+    const port = hello();
+    send(port, ALREADY_RUNNING);
+    vi.advanceTimersByTime(SHORT_RETRY_BOUND_MS);
+    expect(postedButAlive(port)).toEqual([run("login"), run("login")]);
+    answerSeries(port);
+    expect(byId("list").querySelectorAll("button.pr")).toHaveLength(4);
+  });
+
+  it("tries a new series again shortly after a command in the middle of the series was refused as already running", () => {
+    const port = hello();
+    send(port, result("login"));
+    send(port, ALREADY_RUNNING);
+    vi.advanceTimersByTime(SHORT_RETRY_BOUND_MS);
+    expect(postedButAlive(port)).toEqual([run("login"), run("review"), run("login")]);
+  });
+
+  it("tries a new series again shortly after no project was given, and is shown again once a list comes", () => {
+    const port = hello();
+    send(port, NO_PROJECT);
+    expect(visibility(port)).toEqual([{ type: "visibility", hidden: true }]);
+    vi.advanceTimersByTime(SHORT_RETRY_BOUND_MS);
+    expect(postedButAlive(port).filter((message) => (message as { type: string }).type === "run")).toEqual([run("login"), run("login")]);
+    answerSeries(port);
+    expect(visibility(port)).toEqual([
+      { type: "visibility", hidden: true },
+      { type: "visibility", hidden: false },
+    ]);
+    expect(byId("list").querySelectorAll("button.pr")).toHaveLength(4);
+  });
+
+  for (const [name, end] of [
+    ["a list", (port: FakePort) => {
+      answerSeries(port);
+    }],
+    ["no pull request waiting", (port: FakePort) => {
+      answerSeries(port, { review: "empty", inbox: "empty" });
+    }],
+    ["gh signed out", (port: FakePort) => {
+      send(port, result("login", "signedOut"));
+    }],
+    ["an offline error", (port: FakePort) => {
+      send(port, result("login", "offline"));
+    }],
+    ["gh not installed", (port: FakePort) => {
+      send(port, { type: "refused", request: "run", code: "program-not-found", reason: 'the program "gh" is not on the PATH' });
+    }],
+    ["a command that timed out", (port: FakePort) => {
+      send(port, { type: "refused", request: "run", code: "timed-out", reason: "stopped" });
+    }],
+  ] as const) {
+    it(`waits the 2 minutes, with no short retry, after a series ended by ${name}`, () => {
+      const port = hello();
+      end(port);
+      const before = postedButAlive(port).filter((message) => (message as { type: string }).type === "run").length;
+      vi.advanceTimersByTime(SHORT_RETRY_BOUND_MS);
+      expect(postedButAlive(port).filter((message) => (message as { type: string }).type === "run")).toHaveLength(before);
+    });
+  }
 
   it("starts a new series every 2 minutes, and not sooner", () => {
     const port = hello();

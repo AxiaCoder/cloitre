@@ -145,6 +145,9 @@ const GithubInbox = (() => {
     return { kind: "error", error: { kind: "other", detail: firstLine(stderr) || `gh exited with code ${String(exitCode)}` } };
   }
 
+  /** The refusal codes of a `run` that end a series without an answer from `gh`, so a new one is tried again shortly. */
+  const RETRIED_REFUSALS = Object.freeze(["already-running", "no-project"]);
+
   /** What a refusal of a `run` with `code` and `reason` means for the list. */
   function refusalOutcome(code, reason) {
     switch (code) {
@@ -175,6 +178,15 @@ const GithubInbox = (() => {
     return { kind: "error", error: { kind: "other", detail } };
   }
 
+  /**
+   * Whether message `message` received on the port ends a series without an
+   * answer from `gh` (a `run` refused as `already-running` or `no-project`),
+   * after which a new series is tried again shortly instead of in 2 minutes.
+   */
+  function retriesSoon(message) {
+    return message !== null && typeof message === "object" && message.type === "refused" && message.request === "run" && RETRIED_REFUSALS.includes(message.code);
+  }
+
   /** A new series: nothing answered yet, the first command to run. */
   function startSeries() {
     return { index: 0, answers: {} };
@@ -192,8 +204,9 @@ const GithubInbox = (() => {
    * `null`, `outcome` what it means for the list. The outcome is `list` with
    * the merged rows or `hidden` when no pull request waits, once the last
    * command answered; `hidden` or `error` as soon as one command fails, which
-   * ends the series; `ignore` for an answer the series does not wait for, a
-   * run already waiting, and anything else.
+   * ends the series; `ignore` for an answer the series does not wait for and
+   * anything else. A `run` refused as `already-running` ends the series with
+   * `ignore`: the command running is not one this series asked for.
    */
   function step(series, message) {
     const unchanged = { series, run: null, outcome: { kind: "ignore" } };
@@ -202,7 +215,7 @@ const GithubInbox = (() => {
     }
     if (message.type === "refused" && message.request === "run") {
       const outcome = refusalOutcome(message.code, String(message.reason ?? ""));
-      return outcome.kind === "ignore" ? unchanged : { series: null, run: null, outcome };
+      return { series: null, run: null, outcome };
     }
     if (message.type !== "result" || series === null || message.commandId !== awaited(series)) {
       return unchanged;
@@ -276,6 +289,7 @@ const GithubInbox = (() => {
     reasonText,
     parseSearch,
     mergePrs,
+    retriesSoon,
     startSeries,
     awaited,
     step,

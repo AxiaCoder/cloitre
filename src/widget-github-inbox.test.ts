@@ -135,10 +135,9 @@ describe("GitHub inbox widget: the series of commands", () => {
     }
   });
 
-  it("keeps the series waiting on a run already waiting, and ignores anything else", () => {
+  it("keeps the series waiting on anything that is neither a result nor a refused run", () => {
     const series = logic.startSeries();
     for (const message of [
-      refusedRun("already-running"),
       { type: "refused", request: "open", code: "address-outside-link", reason: "outside" },
       { type: "theme", theme: {} },
       null,
@@ -283,10 +282,19 @@ describe("GitHub inbox widget: reading a failed command", () => {
     expect(logic.step(afterLogin, refusedRun("timed-out")).series).toBeNull();
   });
 
-  it("keeps the series waiting on a run already waiting in the middle of it, then goes on", () => {
+  it("ends the series without an outcome to draw on a run refused as already running at its start", () => {
+    const after = logic.step(logic.startSeries(), refusedRun("already-running"));
+    expect(after.series).toBeNull();
+    expect(after.run).toBeNull();
+    expect(after.outcome.kind).toBe("ignore");
+  });
+
+  it("ends the series without an outcome to draw on a run refused as already running in the middle of it", () => {
     const afterLogin = logic.step(logic.startSeries(), result("login")).series;
-    expect(logic.step(afterLogin, refusedRun("already-running"))).toEqual({ series: afterLogin, run: null, outcome: { kind: "ignore" } });
-    expect(logic.step(afterLogin, result("review")).run).toBe("inbox");
+    const after = logic.step(afterLogin, refusedRun("already-running"));
+    expect(after.series).toBeNull();
+    expect(after.run).toBeNull();
+    expect(after.outcome.kind).toBe("ignore");
   });
 });
 
